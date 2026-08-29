@@ -3,13 +3,13 @@ import { getDatabase, Database, ref, get, set } from "firebase/database";
 import { getStorage, FirebaseStorage, ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 
 const firebaseConfig = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "AIzaSyDzo-46PXtArxN--4Wsk0gUhE4g7Q_nhNo",
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "egreen-3759b.firebaseapp.com",
-  databaseURL: process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL || "https://egreen-3759b-default-rtdb.firebaseio.com",
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "egreen-3759b",
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || "egreen-3759b.firebasestorage.app",
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || "22575186913",
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "1:22575186913:web:6e7606e75919dc475988a0",
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  databaseURL: process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
 /**
@@ -112,8 +112,12 @@ export async function readFromFirebaseDb<T>(dbPath: string = ""): Promise<T | nu
       if (snapshot.exists()) {
         return snapshot.val() as T;
       }
-    } catch (sdkErr) {
-      console.error("[FIREBASE SDK READ ERROR]:", sdkErr);
+    } catch (sdkErr: any) {
+      // Suppress known "Permission denied" — Firebase rules are locked.
+      // getDb() already falls back to local disk gracefully.
+      if (!sdkErr?.message?.includes("Permission denied")) {
+        console.warn("[FIREBASE SDK READ WARNING]:", sdkErr);
+      }
     }
   }
 
