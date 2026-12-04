@@ -131,44 +131,6 @@ async function sendWhatsAppViaGateway(
   };
 }
 
-/**
- * Sends a receipt notification directly to the customer's WhatsApp via unified gateway.
- */
-export async function sendWhatsAppReceipt(
-  order: Order,
-  customerPhone: string
-): Promise<WhatsAppSendResult> {
-  const host = process.env.NEXT_PUBLIC_APP_URL || "localhost:3000";
-  const protocol = host.includes("localhost") || host.includes("127.0.0.1") ? "http" : "https";
-  const receiptUrl = `${protocol}://${host}/receipt/${order.receiptNumber}`;
-
-  const itemsText = order.items
-    .map((item) => `• ${item.name} x ${item.quantity} (₹${item.price * item.quantity})`)
-    .join("\n");
-
-  const messageText = `*Kohinoor Facilities - Order Receipt* 🧾
-
-Dear *${order.customerName}*,
-
-Thank you for your order! Your payment has been successfully received.
-
-*Order Details:*
-• *Receipt Number:* ${order.receiptNumber}
-• *Order ID:* ${order.orderId}
-• *Service Category:* ${order.serviceType}
-• *Total Paid:* ₹${order.amount}
-
-*Items:*
-${itemsText}
-
-*Secure Online Receipt:*
-🔗 View receipt details and download your PDF: ${receiptUrl}
-
----
-_Thank you for choosing Kohinoor Facilities._`;
-
-  return sendWhatsAppViaGateway(customerPhone, messageText);
-}
 
 /**
  * Sends a custom WhatsApp message/notification to a designated phone number.

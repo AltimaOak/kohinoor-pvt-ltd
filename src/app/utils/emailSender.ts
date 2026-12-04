@@ -46,98 +46,11 @@ async function getTransporter(): Promise<nodemailer.Transporter> {
 }
 
 /**
- * Sends a PDF receipt email to the exact email address provided during checkout.
- */
-export async function sendReceiptEmail(
-  order: Order,
-  pdfBuffer: Buffer,
-  customerEmail: string
-): Promise<EmailSendResult> {
-  // Validate email format
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(customerEmail)) {
-    console.error(`[EMAIL ERROR] Invalid email address: ${customerEmail}`);
-    return { success: false, error: "Invalid email format" };
-  }
-
-  try {
-    const transporter = await getTransporter();
-    const fromAddress = process.env.SMTP_FROM || "Kohinoor Facilities <receipts@kohinoorfacilities.com>";
-    const filename = `Kohinoor_Receipt_${order.receiptNumber}.pdf`;
-
-    const mailOptions = {
-      from: fromAddress,
-      to: customerEmail,
-      cc: ["devendra.sali@kohinoorcommercial2.in", "roshan.patil@kohinoorcommercial2.in"],
-      subject: "Kohinoor Facilities - Order Receipt",
-      text: `Dear ${order.customerName},
-
-Thank you for your order.
-
-Your payment has been successfully received.
-
-Order ID:
-${order.orderId}
-
-Receipt Number:
-${order.receiptNumber}
-
-Service:
-${order.serviceType}
-
-Amount:
-₹${order.amount}
-
-Your official receipt is attached to this email.
-
-You can also access your receipt online using the secure receipt portal.
-
-Thank you for choosing Kohinoor Facilities.
-
-Regards,
-Kohinoor Facilities Team`,
-      attachments: [
-        {
-          filename: filename,
-          content: pdfBuffer,
-          contentType: "application/pdf"
-        }
-      ]
-    };
-
-    const info = await transporter.sendMail(mailOptions);
-    console.log(`[EMAIL SUCCESS] Email receipt sent successfully to ${customerEmail}. Message ID: ${info.messageId}`);
-
-    // If using Ethereal sandbox, get the test preview URL
-    const previewUrl = nodemailer.getTestMessageUrl(info) || undefined;
-    if (previewUrl) {
-      console.log(`\n======================================================================`);
-      console.log(`[EMAIL SANDBOX PREVIEW URL] View sent mail and PDF attachment here:`);
-      console.log(`${previewUrl}`);
-      console.log(`======================================================================\n`);
-    }
-
-    return {
-      success: true,
-      previewUrl
-    };
-  } catch (err) {
-    const error = err as Error;
-    console.error(`[EMAIL DISPATCH FAILURE] Failed to send receipt email to ${customerEmail}:`, error);
-    return {
-      success: false,
-      error: error.message || "Failed to send receipt email via SMTP"
-    };
-  }
-}
-
-/**
  * Sends a notification email to the seller when a new plant purchase is placed.
  */
 export async function sendSellerOrderNotification(
   order: {
     id: string;
-    receiptId: string;
     plantName: string;
     quantity: number;
     totalPrice: number;
@@ -149,7 +62,7 @@ export async function sendSellerOrderNotification(
 ): Promise<EmailSendResult> {
   try {
     const transporter = await getTransporter();
-    const fromAddress = process.env.SMTP_FROM || "Kohinoor Facilities <receipts@kohinoorfacilities.com>";
+    const fromAddress = process.env.SMTP_FROM || "Kohinoor Facilities <orders@kohinoorfacilities.com>";
 
     const mailOptions = {
       from: fromAddress,
@@ -161,7 +74,6 @@ A new plant purchase order has been submitted.
 
 Order Details:
 - Order ID: ${order.id}
-- Receipt ID: ${order.receiptId}
 - Plant Name: ${order.plantName}
 - Quantity: ${order.quantity}
 - Total Price: ₹${order.totalPrice}

@@ -1,9 +1,7 @@
-import { getDb, checkAuth } from "@/app/actions";
+import { getDb } from "@/app/actions";
 import { notFound, redirect } from "next/navigation";
-import { Check, CheckCircle2, ArrowRight, Home } from "lucide-react";
+import { Check, Home } from "lucide-react";
 import Link from "next/link";
-import { hasReceiptAccess } from "@/app/utils/security";
-import SuccessPageActions from "./SuccessPageActions";
 import OrderStatusTracker from "@/components/OrderStatusTracker";
 
 export const revalidate = 0; // Fresh database updates on checkout landing
@@ -26,15 +24,6 @@ export default async function CheckoutSuccessPage({
 
   if (!order) {
     notFound();
-  }
-
-  // 2. Security validation: Ensure user has valid cookies or is admin
-  const isAdmin = await checkAuth();
-  const isAuthorized = isAdmin || (await hasReceiptAccess(receiptId));
-
-  if (!isAuthorized) {
-    // Redirect unauthorized guesses directly to verify page of the portal
-    redirect(`/receipt/${receiptId}`);
   }
 
   return (
@@ -70,7 +59,7 @@ export default async function CheckoutSuccessPage({
         {/* Metadata Details Card */}
         <div className="w-full bg-slate-50 border border-slate-200/60 p-5 rounded-xl flex flex-col gap-3 text-xs text-left mb-8 font-mono">
           <div className="flex justify-between">
-            <span className="text-slate-500 font-sans font-semibold">Receipt Number</span>
+            <span className="text-slate-500 font-sans font-semibold">Order Number</span>
             <span className="font-bold text-slate-900 text-right">{order.receiptNumber}</span>
           </div>
           <div className="flex justify-between border-t border-slate-200/60 pt-3">
@@ -83,9 +72,6 @@ export default async function CheckoutSuccessPage({
           </div>
         </div>
 
-        {/* Dynamic Action Panel (Buttons for PDF, View, Print, Resend) */}
-        <SuccessPageActions receiptId={order.receiptNumber} />
-
         <div className="mt-8 flex gap-6 text-[10px] font-black uppercase tracking-wider">
           <Link
             href="/services"
@@ -93,13 +79,6 @@ export default async function CheckoutSuccessPage({
           >
             <Home className="w-3.5 h-3.5" />
             <span>Facility Hub</span>
-          </Link>
-          <Link
-            href="/my-receipts"
-            className="text-sky-600 hover:text-sky-700 transition-colors flex items-center gap-1.5 font-bold"
-          >
-            <span>Receipt History</span>
-            <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
 

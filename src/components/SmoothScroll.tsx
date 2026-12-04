@@ -2,11 +2,14 @@
 
 import React, { useEffect } from "react";
 import Lenis from "lenis";
+import { usePathname } from "next/navigation";
 
 export default function SmoothScroll({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+
   useEffect(() => {
-    // Only run on client-side and when not inside an iframe/admin view if necessary
-    // (but running it globally is fine)
+    if (pathname.startsWith("/admin")) return;
+
     const lenis = new Lenis({
       duration: 1.2,
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
@@ -18,21 +21,23 @@ export default function SmoothScroll({ children }: { children: React.ReactNode }
       infinite: false,
     });
 
+    let animationFrameId = 0;
     function raf(time: number) {
       lenis.raf(time);
-      requestAnimationFrame(raf);
+      animationFrameId = requestAnimationFrame(raf);
     }
 
-    requestAnimationFrame(raf);
+    animationFrameId = requestAnimationFrame(raf);
 
     // Store in window for global access if needed
     (window as unknown as { lenis: Lenis | null }).lenis = lenis;
 
     return () => {
+      cancelAnimationFrame(animationFrameId);
       lenis.destroy();
       (window as unknown as { lenis: Lenis | null }).lenis = null;
     };
-  }, []);
+  }, [pathname]);
 
   return <>{children}</>;
 }

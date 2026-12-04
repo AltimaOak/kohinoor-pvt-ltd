@@ -32,21 +32,16 @@ import {
   X,
   AlertCircle,
   Loader2,
-  Plus,
-  Minus,
   Coffee,
-  Utensils,
   CreditCard,
-  Volume2,
   Building2,
   HeartPulse,
-  ShoppingCart,
   Droplet,
   Trash2
 } from "lucide-react";
 import * as LucideIcons from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getDb, ServiceItem, DoctorItem, buyPlantAction, buyCafeteriaAction, NurserySchema, PlantItem, CafeteriaSchema, CafeMenuItem, resendReceiptAction, resendEmailReceiptAction, HealthCheckupCard } from "@/app/actions";
+import { getDb, ServiceItem, DoctorItem, buyPlantAction, NurserySchema, PlantItem, CafeteriaSchema, HealthCheckupCard } from "@/app/actions";
 import AppointmentModal from "@/components/AppointmentModal";
 import QRCode from "qrcode";
 
@@ -171,39 +166,9 @@ export default function ServicesPage() {
   const [purchaseSuccess, setPurchaseSuccess] = useState(false);
   const [purchaseError, setPurchaseError] = useState("");
   const [purchaseOrderId, setPurchaseOrderId] = useState("");
-  const [purchaseReceiptId, setPurchaseReceiptId] = useState("");
-  const [nurseryWhatsAppStatus, setNurseryWhatsAppStatus] = useState<"sending" | "sent" | "delivered" | "failed">("sending");
-  const [isResendingNurseryReceipt, setIsResendingNurseryReceipt] = useState(false);
-  const [nurseryResendMessage, setNurseryResendMessage] = useState("");
-  const [purchaseReceiptPdfUrl, setPurchaseReceiptPdfUrl] = useState("");
-  const [nurseryEmailStatus, setNurseryEmailStatus] = useState<"sending" | "sent" | "delivered" | "failed">("sending");
-  const [isResendingNurseryEmail, setIsResendingNurseryEmail] = useState(false);
-  const [nurseryEmailResendMessage, setNurseryEmailResendMessage] = useState("");
 
   // Cafeteria States
   const [cafeteria, setCafeteria] = useState<CafeteriaSchema | null>(null);
-  const [isCafeteriaModalOpen, setIsCafeteriaModalOpen] = useState(false);
-  const [cafeCart, setCafeCart] = useState<Record<string, number>>({});
-  const [cafeActiveTab, setCafeActiveTab] = useState<"Drinks" | "Breakfast" | "Lunch">("Drinks");
-  const [cafeStep, setCafeStep] = useState<"menu" | "checkout" | "payment" | "success">("menu");
-
-  // Cafeteria Form State
-  const [cafeName, setCafeName] = useState("");
-  const [cafeEmail, setCafeEmail] = useState("");
-  const [cafePhone, setCafePhone] = useState("");
-  const [isSubmittingCafeOrder, setIsSubmittingCafeOrder] = useState(false);
-  const [cafeOrderError, setCafeOrderError] = useState("");
-  const [cafeOrderId, setCafeOrderId] = useState("");
-  const [cafeReceiptId, setCafeReceiptId] = useState("");
-  const [cafeWhatsAppStatus, setCafeWhatsAppStatus] = useState<"sending" | "sent" | "delivered" | "failed">("sending");
-  const [isResendingCafeReceipt, setIsResendingCafeReceipt] = useState(false);
-  const [cafeResendMessage, setCafeResendMessage] = useState("");
-  const [cafeReceiptPdfUrl, setCafeReceiptPdfUrl] = useState("");
-  const [cafeEmailStatus, setCafeEmailStatus] = useState<"sending" | "sent" | "delivered" | "failed">("sending");
-  const [isResendingCafeEmail, setIsResendingCafeEmail] = useState(false);
-  const [cafeEmailResendMessage, setCafeEmailResendMessage] = useState("");
-  const [orderReadyState, setOrderReadyState] = useState<"idle" | "preparing" | "ready">("idle");
-  const [readyAlertVisible, setReadyAlertVisible] = useState(false);
 
   // Payment simulation state
   const [isPaymentSimOpen, setIsPaymentSimOpen] = useState(false);
@@ -238,7 +203,7 @@ export default function ServicesPage() {
     userName: string;
     userEmail: string;
     userPhone: string;
-    serviceType: "Nursery" | "Cafeteria";
+    serviceType: "Nursery";
     items: any[];
     onSuccess: (receiptNumber: string) => void;
     onFailure: (error: string) => void;
@@ -346,28 +311,6 @@ export default function ServicesPage() {
     }
   }
 
-  const playChime = () => {
-    try {
-      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const playNote = (freq: number, startTime: number, duration: number) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, startTime);
-        gain.gain.setValueAtTime(0.15, startTime);
-        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(startTime);
-        osc.stop(startTime + duration);
-      };
-      playNote(523.25, ctx.currentTime, 0.4); // C5
-      playNote(659.25, ctx.currentTime + 0.15, 0.6); // E5
-    } catch (e) {
-      console.error("Audio Context error:", e);
-    }
-  };
-
   useEffect(() => {
     loadData();
   }, []);
@@ -378,7 +321,6 @@ export default function ServicesPage() {
     isMassageModalOpen ||
     isNurseryModalOpen ||
     isBuyModalOpen ||
-    isCafeteriaModalOpen ||
     isPaymentSimOpen;
 
   useEffect(() => {
@@ -640,7 +582,7 @@ export default function ServicesPage() {
                   </div>
 
                   {/* Contact Section & Two Action Buttons */}
-                  <div 
+                  <div
                     className="mt-1 p-2.5 sm:p-3 bg-emerald-50/50 border border-emerald-100/70 rounded-lg flex flex-col gap-2 sm:gap-2.5"
                     onClick={(e) => e.stopPropagation()}
                   >
@@ -685,25 +627,17 @@ export default function ServicesPage() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 0.6, delay: (services.length + 1) * 0.15, ease: "easeOut" }}
-              onClick={() => {
-                setCafeStep("menu");
-                setCafeCart({});
-                setCafeOrderId("");
-                setOrderReadyState("idle");
-                setReadyAlertVisible(false);
-                setIsCafeteriaModalOpen(true);
-              }}
-              className="bg-white border border-amber-100/70 p-3.5 sm:p-5 hover:shadow-md hover:border-amber-300 hover:bg-amber-50/10 transition-all duration-300 rounded-xl flex flex-col justify-between cursor-pointer group"
+              className="bg-white border border-amber-100/70 p-3.5 sm:p-5 rounded-xl flex min-w-0 flex-col justify-between"
             >
               <div className="flex flex-col gap-2.5 sm:gap-3 h-full justify-between">
                 <div className="flex flex-col gap-2.5 sm:gap-3">
-                  {/* Top Row: Icon & Browse link */}
+                  {/* Top Row: Icon & Service label */}
                   <div className="flex items-center justify-between">
-                    <div className="w-7 h-7 sm:w-8 h-8 rounded-lg bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center transition-all duration-300 group-hover:bg-amber-500 group-hover:text-white group-hover:border-amber-500 shrink-0">
+                    <div className="w-7 h-7 sm:w-8 h-8 rounded-lg bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center shrink-0">
                       <Coffee className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[1.8]" />
                     </div>
-                    <span className="text-[9px] sm:text-[10px] font-bold text-amber-600 hover:text-amber-700 bg-amber-50 px-1.5 sm:px-2 py-0.5 rounded border border-amber-100/50 flex items-center gap-0.5 sm:gap-1 transition-all group-hover:bg-amber-100">
-                      View Menu & Order Online →
+                    <span className="text-[9px] sm:text-[10px] font-bold text-amber-600 bg-amber-50 px-1.5 sm:px-2 py-0.5 rounded border border-amber-100/50">
+                      Upcoming Service
                     </span>
                   </div>
 
@@ -725,7 +659,7 @@ export default function ServicesPage() {
                     <span className="text-[9px] sm:text-[10px] uppercase tracking-widest text-amber-600 font-extrabold">
                       CAFETERIA SPECIALITIES
                     </span>
-                    <ul className="grid grid-cols-2 gap-x-2 sm:gap-x-4 gap-y-1">
+                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-2 sm:gap-x-4 gap-y-1">
                       {[
                         "Hot Coffee & Tea",
                         "Breakfast & Lunch",
@@ -736,9 +670,9 @@ export default function ServicesPage() {
                         "Chinese Delicacies",
                         "Freshly Prepared Daily"
                       ].map((feature, i) => (
-                        <li key={i} className="flex items-center gap-1.5">
+                        <li key={i} className="flex min-w-0 items-start gap-1.5">
                           <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-600 shrink-0" />
-                          <span className="text-[10px] sm:text-[11px] font-semibold text-slate-700 leading-tight">
+                          <span className="min-w-0 text-[10px] sm:text-[11px] font-semibold text-slate-700 leading-tight">
                             {feature}
                           </span>
                         </li>
@@ -757,40 +691,7 @@ export default function ServicesPage() {
                     </div>
                   </div>
 
-                  {/* Contact Section & Two Action Buttons */}
-                  <div 
-                    className="mt-1 p-2.5 sm:p-3 bg-amber-50/50 border border-amber-100/70 rounded-lg flex flex-col gap-2 sm:gap-2.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="flex items-center gap-2 text-slate-700">
-                      <Phone className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 shrink-0" />
-                      <div className="flex flex-col">
-                        <span className="text-[9px] sm:text-[10px] font-extrabold text-amber-700 uppercase tracking-wider leading-none">To Order Food, Contact Us</span>
-                        <span className="text-xs sm:text-sm font-black text-slate-900 leading-tight">{cafeteria.contact}</span>
-                      </div>
-                    </div>
 
-                    <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-                      <a
-                        href={`tel:${cafeteria.contact}`}
-                        className="flex items-center justify-center gap-1 py-1 sm:py-1.5 px-2 sm:px-3 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] sm:text-xs transition-colors shadow-xs"
-                      >
-                        <Phone className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                        <span>Call Now</span>
-                      </a>
-                      <a
-                        href={getWhatsAppUrl(cafeteria.contact, "Hello! I am interested in ordering food from Kohinoor Cafeteria. Please share the details.")}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center justify-center gap-1 py-1 sm:py-1.5 px-2 sm:px-3 rounded bg-white hover:bg-amber-50 text-amber-700 border border-amber-200 font-bold text-[10px] sm:text-xs transition-all shadow-xs"
-                      >
-                        <svg className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" viewBox="0 0 24 24">
-                          <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.457L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.86-4.37 9.863-9.736.001-2.599-1.013-5.047-2.856-6.89C16.638 2.132 14.192 1.117 11.6 1.117 6.162 1.117 1.74 5.485 1.737 10.852c0 1.701.452 3.364 1.309 4.806l-.989 3.612 3.733-.966zM17.47 14.85c-.322-.16-.1.688-.847-1.127-.088-.207-.24-.307-.358-.307-.118 0-.295.041-.5.247-.2.207-.791.782-.969.967-.178.186-.356.207-.678.047-.322-.16-1.36-.501-2.59-1.6-.957-.855-1.602-1.91-1.79-2.228-.188-.318-.02-.49.141-.649.145-.143.32-.374.48-.562.16-.188.214-.321.322-.536.11-.214.055-.4-.027-.562-.082-.16-.723-1.748-.99-2.392-.26-.628-.526-.543-.723-.553-.186-.01-.399-.012-.613-.012-.214 0-.562.08-.857.4-.294.32-1.125 1.1-1.125 2.68 0 1.58 1.152 3.106 1.312 3.32.16.215 2.268 3.463 5.49 4.854.766.331 1.365.528 1.83.676.77.244 1.472.21 2.027.128.618-.092 1.898-.776 2.166-1.49.268-.713.268-1.325.188-1.45-.08-.124-.294-.205-.615-.366z"/>
-                        </svg>
-                        <span>WhatsApp</span>
-                      </a>
-                    </div>
-                  </div>
                 </div>
               </div>
             </motion.div>
@@ -1324,7 +1225,6 @@ export default function ServicesPage() {
 
                       setIsSubmittingPurchase(true);
                       setPurchaseError("");
-                      setNurseryEmailResendMessage("");
 
                       try {
                         await handleInitiatePayment({
@@ -1480,176 +1380,10 @@ export default function ServicesPage() {
 
                     <div className="flex items-center gap-2.5 p-3.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-emerald-800 text-xs font-semibold w-full max-w-md text-left">
                       <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>Receipt Generated Successfully</span>
+                      <span>Order Placed Successfully</span>
                     </div>
 
-                    <div className={cn(
-                      "flex items-center gap-2.5 p-3.5 rounded-xl border w-full max-w-md text-left text-xs font-semibold",
-                      nurseryWhatsAppStatus === "sending" && "bg-sky-50 border-sky-200 text-sky-800",
-                      (nurseryWhatsAppStatus === "sent" || nurseryWhatsAppStatus === "delivered") && "bg-emerald-50 border-emerald-200 text-emerald-800",
-                      nurseryWhatsAppStatus === "failed" && "bg-rose-50 border-rose-200 text-rose-800"
-                    )}>
-                      {nurseryWhatsAppStatus === "sending" && <Loader2 className="w-4 h-4 text-sky-600 animate-spin shrink-0" />}
-                      {(nurseryWhatsAppStatus === "sent" || nurseryWhatsAppStatus === "delivered") && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
-                      {nurseryWhatsAppStatus === "failed" && <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />}
-                      <span>
-                        {nurseryWhatsAppStatus === "sending" && "Sending receipt to WhatsApp..."}
-                        {(nurseryWhatsAppStatus === "sent" || nurseryWhatsAppStatus === "delivered") && `Receipt Sent to WhatsApp (+91 ${buyerPhone})`}
-                        {nurseryWhatsAppStatus === "failed" && "WhatsApp delivery failed."}
-                      </span>
-                    </div>
-
-                    <div className={cn(
-                      "flex items-center gap-2.5 p-3.5 rounded-xl border w-full max-w-md text-left text-xs font-semibold",
-                      nurseryEmailStatus === "sending" && "bg-sky-50 border-sky-200 text-sky-800",
-                      (nurseryEmailStatus === "sent" || nurseryEmailStatus === "delivered") && "bg-emerald-50 border-emerald-200 text-emerald-800",
-                      nurseryEmailStatus === "failed" && "bg-rose-50 border-rose-200 text-rose-800"
-                    )}>
-                      {nurseryEmailStatus === "sending" && <Loader2 className="w-4 h-4 text-sky-600 animate-spin shrink-0" />}
-                      {(nurseryEmailStatus === "sent" || nurseryEmailStatus === "delivered") && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
-                      {nurseryEmailStatus === "failed" && <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />}
-                      <span>
-                        {nurseryEmailStatus === "sending" && "Sending receipt to email..."}
-                        {(nurseryEmailStatus === "sent" || nurseryEmailStatus === "delivered") && `Receipt sent successfully to your email.`}
-                        {nurseryEmailStatus === "failed" && "Email receipt delivery failed."}
-                      </span>
-                    </div>
-
-                    {/* Simulated WhatsApp Receipt on mobile */}
-                    <div className="w-full max-w-md rounded-2xl overflow-hidden border border-emerald-600/30 shadow-md">
-                      {/* Simulated Mobile Header */}
-                      <div className="bg-[#075E54] text-white px-4 py-2.5 flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-emerald-500 flex items-center justify-center text-[10px] text-white font-bold shrink-0 text-center">💬</div>
-                        <div className="flex flex-col text-left">
-                          <span className="text-[10px] font-bold leading-tight">Green Canopy Nursery</span>
-                          <span className="text-[7px] opacity-80 leading-none">Online support counter</span>
-                        </div>
-                      </div>
-
-                      {/* Chat Bubble Container */}
-                      <div className="bg-[#ECE5DD] p-4 flex flex-col gap-2 min-h-[140px] text-left relative">
-                        <div className="bg-white text-slate-800 rounded-lg p-3 text-[11px] shadow-sm max-w-[85%] self-start border border-slate-200">
-                          <p className="font-extrabold text-[#075E54] border-b border-emerald-200/50 pb-1 mb-1.5 uppercase tracking-wide">
-                            🟢 Order Receipt (#{(purchaseOrderId || 'ord-').substring(4, 11)})
-                          </p>
-                          <div className="flex flex-col gap-1 font-mono">
-                            <div><strong>Customer:</strong> {buyerName}</div>
-                            <div><strong>Contact:</strong> {buyerPhone}</div>
-                            <div className="border-t border-dashed border-slate-300 my-1"></div>
-                            <div className="flex justify-between">
-                              <span>• {selectedPlant.name} x {buyQuantity}</span>
-                              <span>₹{selectedPlant.price * buyQuantity}</span>
-                            </div>
-                            <div className="border-t border-dashed border-slate-300 my-1"></div>
-                            <div className="flex justify-between font-extrabold text-[#075E54]">
-                              <span>TOTAL PAID:</span>
-                              <span>₹{selectedPlant.price * buyQuantity}</span>
-                            </div>
-                          </div>
-                          <p className="mt-2 text-[8px] text-slate-500 text-center leading-normal italic">
-                            Your purchase is confirmed. Please collect your plant from the Ground Floor, Tower B Plaza Area.
-                          </p>
-                        </div>
-                        <span className="text-[8px] text-slate-400 self-start mt-0.5 ml-1">Just now</span>
-                      </div>
-
-                      {/* WhatsApp Action */}
-                      <div className="bg-white p-3 border-t border-slate-100 flex flex-col gap-2 justify-center items-center">
-                        {purchaseReceiptPdfUrl && (
-                          <a
-                            href={purchaseReceiptPdfUrl}
-                            download={`Kohinoor_Receipt_${purchaseReceiptId}.pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center font-bold"
-                          >
-                            <LucideIcons.Download className="w-3.5 h-3.5" />
-                            <span>Download Receipt</span>
-                          </a>
-                        )}
-
-                         <button
-                          type="button"
-                          disabled={isResendingNurseryReceipt}
-                          onClick={async () => {
-                            setIsResendingNurseryReceipt(true);
-                            setNurseryResendMessage("Resending...");
-                            try {
-                              const ret = await resendReceiptAction(purchaseReceiptId);
-                              if (ret.success) {
-                                setNurseryWhatsAppStatus("sent");
-                                setNurseryResendMessage("Sent successfully!");
-                              } else {
-                                setNurseryResendMessage(ret.error || "Failed");
-                              }
-                            } catch (e) {
-                              setNurseryResendMessage("Failed");
-                            } finally {
-                              setIsResendingNurseryReceipt(false);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#075E54] hover:bg-[#064e46] text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center font-bold"
-                        >
-                          {isResendingNurseryReceipt ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <MessageSquare className="w-3.5 h-3.5" />
-                          )}
-                          <span>Resend Receipt to WhatsApp</span>
-                        </button>
-                        {nurseryResendMessage && (
-                          <span className="text-[9px] font-bold text-slate-500">{nurseryResendMessage}</span>
-                        )}
-
-                        <button
-                          type="button"
-                          disabled={isResendingNurseryEmail}
-                          onClick={async () => {
-                            setIsResendingNurseryEmail(true);
-                            setNurseryEmailResendMessage("Resending...");
-                            try {
-                              const ret = await resendEmailReceiptAction(purchaseReceiptId);
-                              if (ret.success) {
-                                setNurseryEmailStatus("sent");
-                                setNurseryEmailResendMessage("Sent successfully!");
-                              } else {
-                                setNurseryEmailResendMessage(ret.error || "Failed");
-                              }
-                            } catch (e) {
-                              setNurseryEmailResendMessage("Failed");
-                            } finally {
-                              setIsResendingNurseryEmail(false);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center font-bold"
-                        >
-                          {isResendingNurseryEmail ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <LucideIcons.Mail className="w-3.5 h-3.5" />
-                          )}
-                          <span>Resend Receipt to Email</span>
-                        </button>
-                        {nurseryEmailResendMessage && (
-                          <span className="text-[9px] font-bold text-slate-500">{nurseryEmailResendMessage}</span>
-                        )}
-
-                        <a
-                          href={getWhatsAppUrl(
-                            nursery?.contact || '8657902809',
-                            `Hello Green Canopy Nursery, I have a query regarding my plant order #${purchaseOrderId}.`
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                          <span>Query Order on WhatsApp</span>
-                        </a>
-                      </div>
-                    </div>
-
-                    <p className="text-[10px] text-slate-400 leading-normal max-w-[240px]">
+<p className="text-[10px] text-slate-400 leading-normal max-w-[240px]">
                       Please visit the nursery at {nursery?.location || 'the nursery'} during hours ({nursery?.timing || 'working hours'}) with your email confirmation to collect your plant.
                     </p>
 
@@ -1665,648 +1399,6 @@ export default function ServicesPage() {
                   </motion.div>
                 )}
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 6. CAFETERIA MODAL */}
-      <AnimatePresence>
-        {isCafeteriaModalOpen && cafeteria && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40 bg-navy-950/70 backdrop-blur-md p-4 md:p-6 flex items-center justify-center"
-            onClick={() => setIsCafeteriaModalOpen(false)}
-            data-lenis-prevent
-          >
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 15 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 15 }}
-              transition={{ type: "spring", damping: 30 }}
-              onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-4xl max-h-[90vh] md:max-h-[85vh] bg-white border border-slate-150 rounded-[24px] shadow-2xl p-6 flex flex-col gap-6 overflow-y-auto"
-              data-lenis-prevent
-            >
-              {/* Close Button */}
-              <button
-                onClick={() => setIsCafeteriaModalOpen(false)}
-                className="absolute top-4 right-4 z-20 w-10 h-10 rounded-full bg-white text-slate-400 hover:text-slate-900 border border-slate-200/60 shadow-xs hover:shadow-sm transition-all cursor-pointer flex items-center justify-center group"
-                aria-label="Close modal"
-              >
-                <X className="w-5 h-5 transition-transform duration-350 group-hover:rotate-90" />
-              </button>
-
-              {/* Modal Header */}
-              {cafeStep !== "success" && (
-                <div className="flex flex-col gap-2.5 text-left pr-10 md:pr-0">
-                  <span className="text-xs font-bold text-orange-600 uppercase tracking-widest flex items-center gap-1.5">
-                    <Utensils className="w-4 h-4 text-orange-500" />
-                    Corporate Dining Service
-                  </span>
-                  <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight text-slate-900 leading-tight">
-                    Kohinoor Cafeteria
-                  </h2>
-                  <p className="text-slate-550 text-xs max-w-xl leading-relaxed">
-                    {cafeteria.description}
-                  </p>
-
-                  {/* Cafeteria Details strip */}
-                  <div className="flex flex-wrap gap-3 mt-2 text-xs text-slate-500">
-                    <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1 rounded-lg border border-slate-100 shadow-xs">
-                      <MapPin className="w-3.5 h-3.5 text-orange-500 shrink-0" />
-                      <span>Location: <span className="font-semibold text-slate-800">{cafeteria.location}</span></span>
-                    </div>
-                    <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1 rounded-lg border border-slate-100 shadow-xs">
-                      <Clock className="w-3.5 h-3.5 text-orange-500 shrink-0" />
-                      <span>Timings: <span className="font-semibold text-slate-800">{cafeteria.timing}</span></span>
-                    </div>
-                    <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1 rounded-lg border border-slate-100 shadow-xs">
-                      <PhoneCall className="w-3.5 h-3.5 text-orange-500 shrink-0" />
-                      <span>Contact: <span className="font-semibold text-slate-800">{cafeteria.contact}</span></span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Steps Layout */}
-              {cafeStep === "menu" && (
-                <div className="flex flex-col gap-5 text-left">
-                  {/* Category Selection Tabs */}
-                  <div className="flex items-center gap-6 border-b border-slate-200 pb-1 mt-1">
-                    {(["Drinks", "Breakfast", "Lunch"] as const).map((cat) => (
-                      <button
-                        key={cat}
-                        onClick={() => setCafeActiveTab(cat)}
-                        className={cn(
-                          "px-1 py-2 text-xs font-bold uppercase tracking-wider border-b-2 transition-all cursor-pointer",
-                          cafeActiveTab === cat
-                            ? "border-orange-600 text-orange-600 font-extrabold"
-                            : "border-transparent text-slate-400 hover:text-slate-600"
-                        )}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Menu Items Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {cafeteria.menu
-                      .filter((item) => item.category === cafeActiveTab)
-                      .map((item) => {
-                        const cartQty = cafeCart[item.id] || 0;
-                        return (
-                          <div
-                            key={item.id}
-                            className="bg-white border border-slate-200/60 rounded-xl p-3 shadow-[0_2px_12px_rgba(0,0,0,0.01)] hover:shadow-md transition-all duration-300 flex flex-col justify-between group/cafeitem"
-                          >
-                            <div className="flex flex-col gap-2">
-                              {/* Product Image */}
-                              <div className="h-24 sm:h-28 w-full rounded-lg overflow-hidden bg-slate-100 border border-slate-100 relative shadow-inner">
-                                {item.imageSrc ? (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img
-                                    src={item.imageSrc}
-                                    alt={item.name}
-                                    className="w-full h-full object-cover group-hover/cafeitem:scale-102 transition-transform duration-500"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-slate-300">
-                                    <Utensils className="w-6 h-6 stroke-[1]" />
-                                  </div>
-                                )}
-                                <div className={cn(
-                                  "absolute top-2 right-2 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider border shadow-sm",
-                                  item.quantity > 0
-                                    ? "bg-orange-600 text-white border-orange-500"
-                                    : "bg-rose-500 text-white border-rose-450"
-                                )}>
-                                  {item.quantity > 0 ? `${item.quantity} Available` : "Sold Out"}
-                                </div>
-                              </div>
-
-                              {/* Details */}
-                              <div className="flex flex-col gap-0.5 text-left">
-                                <div className="flex items-start justify-between gap-1.5">
-                                  <h4 className="font-extrabold text-slate-900 text-xs leading-snug group-hover/cafeitem:text-orange-600 transition-colors line-clamp-1">
-                                    {item.name}
-                                  </h4>
-                                  <span className="font-bold text-orange-600 text-xs shrink-0">
-                                    ₹{item.price}
-                                  </span>
-                                </div>
-                                <p className="text-slate-500 text-[10px] leading-relaxed line-clamp-2">
-                                  {item.description}
-                                </p>
-                              </div>
-                            </div>
-
-                            {/* Quantity buttons */}
-                            <div className="mt-2.5 flex items-center gap-2">
-                              {cartQty > 0 ? (
-                                <div className="flex items-center justify-between w-full border border-orange-200 rounded-lg bg-orange-50/50 p-0.5">
-                                  <button
-                                    onClick={() => setCafeCart({ ...cafeCart, [item.id]: cartQty - 1 })}
-                                    className="w-6 h-6 rounded bg-white border border-orange-200 text-orange-600 flex items-center justify-center hover:bg-orange-100 transition-colors cursor-pointer"
-                                  >
-                                    <Minus className="w-2.5 h-2.5" />
-                                  </button>
-                                  <span className="text-[10px] font-black text-slate-800 px-1">{cartQty} in Cart</span>
-                                  <button
-                                    disabled={cartQty >= item.quantity}
-                                    onClick={() => setCafeCart({ ...cafeCart, [item.id]: cartQty + 1 })}
-                                    className="w-6 h-6 rounded bg-white border border-orange-200 text-orange-600 flex items-center justify-center hover:bg-orange-100 transition-colors cursor-pointer disabled:opacity-50"
-                                  >
-                                    <Plus className="w-2.5 h-2.5" />
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  disabled={item.quantity <= 0}
-                                  onClick={() => setCafeCart({ ...cafeCart, [item.id]: 1 })}
-                                  className={cn(
-                                    "w-full py-1.5 rounded-lg font-bold text-[9px] uppercase tracking-wider flex items-center justify-center gap-1 transition-all duration-300 cursor-pointer shadow-sm border active:scale-[0.99]",
-                                    item.quantity > 0
-                                      ? "bg-orange-600 hover:bg-orange-700 text-white border-orange-500"
-                                      : "bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200"
-                                  )}
-                                >
-                                  <ShoppingCart className="w-3 h-3" />
-                                  <span>Add to Cart</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-
-                  {/* Summary & Checkout Button */}
-                  <div className="mt-4 p-4 bg-slate-50 border border-slate-150 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
-                    <div className="flex flex-col text-left">
-                      <span className="text-[9px] uppercase font-bold text-slate-450 tracking-wider">Cart Total</span>
-                      <span className="text-xl font-black text-orange-600">
-                        ₹{Object.entries(cafeCart).reduce((sum, [id, qty]) => {
-                          const it = cafeteria.menu.find(m => m.id === id);
-                          return sum + (it ? it.price * qty : 0);
-                        }, 0)}
-                      </span>
-                    </div>
-
-                    <button
-                      disabled={Object.values(cafeCart).reduce((sum, qty) => sum + qty, 0) === 0}
-                      onClick={() => setCafeStep("checkout")}
-                      className={cn(
-                        "w-full sm:w-auto px-6 py-3 rounded-xl font-bold text-xs uppercase tracking-widest transition-all duration-350 cursor-pointer text-center flex items-center justify-center gap-2",
-                        Object.values(cafeCart).reduce((sum, qty) => sum + qty, 0) > 0
-                          ? "bg-orange-600 hover:bg-orange-700 text-white shadow-sm active:scale-[0.99]"
-                          : "bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-355"
-                      )}
-                    >
-                      <span>Checkout Order</span>
-                      <ShoppingCart className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {cafeStep === "checkout" && (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!cafeName.trim() || !cafeEmail.trim() || !cafePhone.trim()) {
-                      setCafeOrderError("Please fill in all details.");
-                      return;
-                    }
-                    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-                    if (!emailRegex.test(cafeEmail.trim())) {
-                      setCafeOrderError("Please enter a valid email address.");
-                      return;
-                    }
-                    const phoneRegex = /^(?:\+91|91)?[6789]\d{9}$/;
-                    if (!phoneRegex.test(cafePhone.trim())) {
-                      setCafeOrderError("Please enter a valid 10-digit Indian phone number.");
-                      return;
-                    }
-
-                    setIsSubmittingCafeOrder(true);
-                    setCafeOrderError("");
-                    setCafeEmailResendMessage("");
-
-                    try {
-                      const orderItems = Object.entries(cafeCart).map(([itemId, qty]) => {
-                        const menuItem = cafeteria.menu.find(m => m.id === itemId)!;
-                        return {
-                          itemId,
-                          name: menuItem.name,
-                          price: menuItem.price,
-                          quantity: qty
-                        };
-                      });
-
-                      const totalPrice = Object.entries(cafeCart).reduce((sum, [itemId, qty]) => {
-                        const menuItem = cafeteria.menu.find(m => m.id === itemId)!;
-                        return sum + (menuItem.price * qty);
-                      }, 0);
-
-                      await handleInitiatePayment({
-                        amount: totalPrice,
-                        userName: cafeName.trim(),
-                        userEmail: cafeEmail.trim(),
-                        userPhone: cafePhone.trim(),
-                        serviceType: "Cafeteria",
-                        items: orderItems,
-                        onSuccess: (receiptNumber) => {
-                          setIsSubmittingCafeOrder(false);
-                          setIsCafeteriaModalOpen(false);
-                          window.location.href = `/checkout-success?receiptId=${receiptNumber}`;
-                        },
-                        onFailure: (err) => {
-                          setCafeOrderError(err || "Failed to process payment.");
-                          setIsSubmittingCafeOrder(false);
-                        }
-                      });
-                    } catch (err) {
-                      setCafeOrderError("An unexpected server error occurred.");
-                      setIsSubmittingCafeOrder(false);
-                    }
-                  }}
-                  className="flex flex-col gap-4 text-left"
-                >
-                  <h3 className="text-lg font-black text-navy-900 border-b border-slate-200 pb-2">Customer Details</h3>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Full Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={cafeName}
-                      onChange={(e) => setCafeName(e.target.value)}
-                      placeholder="e.g. Enter Your Name"
-                      className="px-4 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-orange-500 bg-white text-slate-700 font-semibold"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Email Address</label>
-                      <input
-                        type="email"
-                        required
-                        value={cafeEmail}
-                        onChange={(e) => setCafeEmail(e.target.value)}
-                        placeholder="Enter Email"
-                        className="px-4 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-orange-500 bg-white text-slate-700 font-semibold"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Phone Number (WhatsApp)</label>
-                      <input
-                        type="tel"
-                        required
-                        value={cafePhone}
-                        onChange={(e) => setCafePhone(e.target.value)}
-                        placeholder="Enter Phone Number"
-                        className="px-4 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-orange-500 bg-white text-slate-700 font-semibold font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Order summary */}
-                  <div className="p-4 bg-slate-100 rounded-xl flex flex-col gap-2.5 text-xs text-slate-600">
-                    <span className="font-black text-navy-900 uppercase tracking-wide">Order Summary</span>
-                    {Object.entries(cafeCart).map(([id, qty]) => {
-                      const it = cafeteria.menu.find(m => m.id === id)!;
-                      return (
-                        <div key={id} className="flex justify-between font-semibold">
-                          <span>{it.name} x {qty}</span>
-                          <span>₹{it.price * qty}</span>
-                        </div>
-                      );
-                    })}
-                    <div className="border-t border-slate-200 pt-2 flex justify-between font-black text-sm text-navy-900">
-                      <span>Total to Pay:</span>
-                      <span className="text-orange-600">
-                        ₹{Object.entries(cafeCart).reduce((sum, [id, qty]) => {
-                          const it = cafeteria.menu.find(m => m.id === id);
-                          return sum + (it ? it.price * qty : 0);
-                        }, 0)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {cafeOrderError && (
-                    <div className="p-3 bg-rose-50 border border-rose-100 rounded-xl text-rose-600 text-xs font-semibold">
-                      {cafeOrderError}
-                    </div>
-                  )}
-
-                  <div className="mt-4 flex items-center justify-between gap-4">
-                    <button
-                      type="button"
-                      onClick={() => setCafeStep("menu")}
-                      className="px-5 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-                    >
-                      Back to Menu
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSubmittingCafeOrder}
-                      className={cn(
-                        "px-6 py-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-2",
-                        isSubmittingCafeOrder && "opacity-80 cursor-wait"
-                      )}
-                    >
-                      {isSubmittingCafeOrder ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin text-white" />
-                          <span>Processing...</span>
-                        </>
-                      ) : (
-                        <>
-                          <CreditCard className="w-4 h-4" />
-                          <span>Proceed to Pay</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {cafeStep === "success" && (
-                <div className="flex flex-col items-center gap-6 my-2">
-                  <div className="w-14 h-14 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center border border-orange-200">
-                    <Check className="w-7 h-7 stroke-[3]" />
-                  </div>
-
-                  <div className="flex flex-col gap-1.5 text-center">
-                    <h3 className="text-xl font-extrabold text-navy-900">Order Placed & Paid!</h3>
-                    <p className="text-slate-500 text-xs max-w-[280px]">
-                      Your payment has been successfully cleared. Your order is now in the kitchen.
-                    </p>
-                  </div>
-
-                  {/* Order Ready Status Indicator */}
-                  <div className="w-full max-w-md p-4 rounded-2xl bg-white border border-slate-200/60 shadow-sm text-left flex flex-col gap-3">
-                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Preparation Live Tracker</span>
-
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px] font-bold">✓</div>
-                        <span className="text-xs font-bold text-slate-800">Order Placed</span>
-                      </div>
-                      <span className="text-[10px] text-slate-400 font-mono">Paid</span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-2">
-                        {orderReadyState === "preparing" ? (
-                          <div className="w-6 h-6 rounded-full border-2 border-orange-500 border-t-transparent animate-spin" />
-                        ) : (
-                          <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px] font-bold">✓</div>
-                        )}
-                        <span className="text-xs font-bold text-slate-800">Preparing Food & Drink</span>
-                      </div>
-                      <span className="text-[10px] text-orange-500 font-bold animate-pulse">{orderReadyState === "preparing" ? "In Progress..." : "Completed"}</span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-2">
-                        <div className={cn("w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold",
-                          orderReadyState === "ready" ? "bg-emerald-500 text-white" : "bg-slate-100 text-slate-400 border border-slate-200"
-                        )}>
-                          {orderReadyState === "ready" ? "✓" : "3"}
-                        </div>
-                        <span className={cn("text-xs font-bold", orderReadyState === "ready" ? "text-slate-800" : "text-slate-400")}>Ready for Pickup</span>
-                      </div>
-                      <span className={cn("text-[10px] font-bold", orderReadyState === "ready" ? "text-emerald-600 animate-bounce" : "text-slate-400")}>
-                        {orderReadyState === "ready" ? "Ready!" : "Pending"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 p-3.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-emerald-800 text-xs font-semibold w-full max-w-md text-left">
-                    <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Receipt Generated Successfully</span>
-                  </div>
-
-                  <div className={cn(
-                    "flex items-center gap-2.5 p-3.5 rounded-xl border w-full max-w-md text-left text-xs font-semibold",
-                    cafeWhatsAppStatus === "sending" && "bg-sky-50 border-sky-200 text-sky-800",
-                    (cafeWhatsAppStatus === "sent" || cafeWhatsAppStatus === "delivered") && "bg-emerald-50 border-emerald-200 text-emerald-800",
-                    cafeWhatsAppStatus === "failed" && "bg-rose-50 border-rose-200 text-rose-800"
-                  )}>
-                    {cafeWhatsAppStatus === "sending" && <Loader2 className="w-4 h-4 text-sky-600 animate-spin shrink-0" />}
-                    {(cafeWhatsAppStatus === "sent" || cafeWhatsAppStatus === "delivered") && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
-                    {cafeWhatsAppStatus === "failed" && <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />}
-                    <span>
-                      {cafeWhatsAppStatus === "sending" && "Sending receipt to WhatsApp..."}
-                      {(cafeWhatsAppStatus === "sent" || cafeWhatsAppStatus === "delivered") && `Receipt Sent to WhatsApp (+91 ${cafePhone})`}
-                      {cafeWhatsAppStatus === "failed" && "WhatsApp delivery failed."}
-                    </span>
-                  </div>
-
-                  <div className={cn(
-                    "flex items-center gap-2.5 p-3.5 rounded-xl border w-full max-w-md text-left text-xs font-semibold",
-                    cafeEmailStatus === "sending" && "bg-sky-50 border-sky-200 text-sky-800",
-                    (cafeEmailStatus === "sent" || cafeEmailStatus === "delivered") && "bg-emerald-50 border-emerald-200 text-emerald-800",
-                    cafeEmailStatus === "failed" && "bg-rose-50 border-rose-200 text-rose-800"
-                  )}>
-                    {cafeEmailStatus === "sending" && <Loader2 className="w-4 h-4 text-sky-600 animate-spin shrink-0" />}
-                    {(cafeEmailStatus === "sent" || cafeEmailStatus === "delivered") && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
-                    {cafeEmailStatus === "failed" && <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />}
-                    <span>
-                      {cafeEmailStatus === "sending" && "Sending receipt to email..."}
-                      {(cafeEmailStatus === "sent" || cafeEmailStatus === "delivered") && `Receipt sent successfully to your email.`}
-                      {cafeEmailStatus === "failed" && "Email receipt delivery failed."}
-                    </span>
-                  </div>
-
-                  {/* Simulated WhatsApp Receipt on mobile */}
-                  <div className="w-full max-w-md rounded-2xl overflow-hidden border border-emerald-600/30 shadow-md">
-                    {/* Simulated Mobile Header */}
-                    <div className="bg-[#075E54] text-white px-4 py-2.5 flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-full bg-emerald-500 flex items-center justify-center text-[10px] text-white font-bold shrink-0 text-center">💬</div>
-                      <div className="flex flex-col text-left">
-                        <span className="text-[10px] font-bold leading-tight">Kohinoor Cafeteria</span>
-                        <span className="text-[7px] opacity-80 leading-none">Online support counter</span>
-                      </div>
-                    </div>
-
-                    {/* Chat Bubble Container */}
-                    <div className="bg-[#ECE5DD] p-4 flex flex-col gap-2 min-h-[160px] text-left relative">
-                      <div className="bg-white text-slate-800 rounded-lg p-3 text-[11px] shadow-sm max-w-[85%] self-start border border-slate-200">
-                        <p className="font-extrabold text-[#075E54] border-b border-emerald-200/50 pb-1 mb-1.5 uppercase tracking-wide">
-                          🟢 Order Receipt (#{(cafeOrderId || 'cafe-').substring(5, 12)})
-                        </p>
-                        <div className="flex flex-col gap-1 font-mono">
-                          <div><strong>Customer:</strong> {cafeName}</div>
-                          <div><strong>Contact:</strong> {cafePhone}</div>
-                          <div className="border-t border-dashed border-slate-300 my-1"></div>
-                          {Object.entries(cafeCart).map(([id, qty]) => {
-                            const it = cafeteria.menu.find(m => m.id === id)!;
-                            return (
-                              <div key={id} className="flex justify-between">
-                                <span>• {it.name} x {qty}</span>
-                                <span>₹{it.price * qty}</span>
-                              </div>
-                            );
-                          })}
-                          <div className="border-t border-dashed border-slate-300 my-1"></div>
-                          <div className="flex justify-between font-extrabold text-[#075E54]">
-                            <span>TOTAL PAID:</span>
-                            <span>₹{Object.entries(cafeCart).reduce((sum, [id, qty]) => {
-                              const it = cafeteria.menu.find(m => m.id === id);
-                              return sum + (it ? it.price * qty : 0);
-                            }, 0)}</span>
-                          </div>
-                        </div>
-                        <p className="mt-2 text-[8px] text-slate-500 text-center leading-normal italic">
-                          Your order is confirmed. You will receive an alert once it is ready for counter pickup.
-                        </p>
-                      </div>
-                      <span className="text-[8px] text-slate-400 self-start mt-0.5 ml-1">Just now</span>
-                    </div>
-
-                    {/* WhatsApp Action */}
-                    <div className="bg-white p-3 border-t border-slate-100 flex flex-col gap-2 justify-center items-center">
-                      {cafeReceiptPdfUrl && (
-                        <a
-                          href={cafeReceiptPdfUrl}
-                          download={`Kohinoor_Receipt_${cafeReceiptId}.pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center font-bold"
-                        >
-                          <LucideIcons.Download className="w-3.5 h-3.5" />
-                          <span>Download Receipt</span>
-                        </a>
-                      )}
-
-                      <a
-                        href={getWhatsAppUrl(
-                          cafeteria?.contact || "8108839330",
-                          `*NEW CAFETERIA ORDER RECEIVED*\n` +
-                          `-----------------------------------\n` +
-                          `Order ID: #${cafeOrderId}\n` +
-                          `Receipt No: ${cafeReceiptId}\n\n` +
-                          `*Customer Details:*\n` +
-                          `- Name: ${cafeName.trim()}\n` +
-                          `- Phone: ${cafePhone.trim()}\n` +
-                          `- Email: ${cafeEmail.trim()}\n\n` +
-                          `*Items Ordered:*\n` +
-                          Object.entries(cafeCart).map(([id, qty]) => {
-                            const it = cafeteria.menu.find(m => m.id === id)!;
-                            return `• ${it.name} x ${qty} - ₹${it.price * qty}`;
-                          }).join('\n') + `\n\n` +
-                          `*Total Price:* ₹${Object.entries(cafeCart).reduce((sum, [id, qty]) => {
-                            const it = cafeteria.menu.find(m => m.id === id);
-                            return sum + (it ? it.price * qty : 0);
-                          }, 0)}\n\n` +
-                          `Please prepare this order for counter pickup.`
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center font-bold"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>Send Order Ticket to Kitchen WhatsApp</span>
-                      </a>
-
-                      <button
-                        type="button"
-                        disabled={isResendingCafeReceipt}
-                        onClick={async () => {
-                          setIsResendingCafeReceipt(true);
-                          setCafeResendMessage("Resending...");
-                          try {
-                            const ret = await resendReceiptAction(cafeReceiptId);
-                            if (ret.success) {
-                              setCafeWhatsAppStatus("sent");
-                              setCafeResendMessage("Sent successfully!");
-                            } else {
-                              setCafeResendMessage(ret.error || "Failed");
-                            }
-                          } catch (e) {
-                            setCafeResendMessage("Failed");
-                          } finally {
-                            setIsResendingCafeReceipt(false);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#075E54] hover:bg-[#064e46] text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center font-bold"
-                      >
-                        {isResendingCafeReceipt ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <MessageSquare className="w-3 h-3" />
-                        )}
-                        <span>Resend Receipt to WhatsApp</span>
-                      </button>
-                      {cafeResendMessage && (
-                        <span className="text-[9px] font-bold text-slate-500">{cafeResendMessage}</span>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={isResendingCafeEmail}
-                        onClick={async () => {
-                          setIsResendingCafeEmail(true);
-                          setCafeEmailResendMessage("Resending...");
-                          try {
-                            const ret = await resendEmailReceiptAction(cafeReceiptId);
-                            if (ret.success) {
-                              setCafeEmailStatus("sent");
-                              setCafeEmailResendMessage("Sent successfully!");
-                            } else {
-                              setCafeEmailResendMessage(ret.error || "Failed");
-                            }
-                          } catch (e) {
-                            setCafeEmailResendMessage("Failed");
-                          } finally {
-                            setIsResendingCafeEmail(false);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center font-bold"
-                      >
-                        {isResendingCafeEmail ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <LucideIcons.Mail className="w-3.5 h-3.5" />
-                        )}
-                        <span>Resend Receipt to Email</span>
-                      </button>
-                      {cafeEmailResendMessage && (
-                        <span className="text-[9px] font-bold text-slate-500">{cafeEmailResendMessage}</span>
-                      )}
-
-                      <a
-                        href={getWhatsAppUrl(
-                          cafeteria?.contact || '8657902811',
-                          `Hello Kohinoor Cafeteria, I have a query regarding my cafeteria order #${cafeOrderId}.`
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm cursor-pointer w-full text-center justify-center"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>Query Order on WhatsApp</span>
-                      </a>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={() => {
-                      setIsCafeteriaModalOpen(false);
-                    }}
-                    className="w-full max-w-md py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-navy-900 font-bold text-xs uppercase tracking-wider transition-colors shadow-sm cursor-pointer"
-                  >
-                    Close Cafeteria Portal
-                  </button>
-                </div>
-              )}
             </motion.div>
           </motion.div>
         )}
@@ -2586,7 +1678,6 @@ export default function ServicesPage() {
                       Payment Successful
                     </h4>
                     <p className="text-xs text-slate-400 font-semibold leading-relaxed">
-                      E-receipt generation triggered...
                     </p>
                   </div>
                 </div>
@@ -2620,33 +1711,6 @@ export default function ServicesPage() {
         )}
       </AnimatePresence>
 
-      {/* Visual slide-down ready alert banner */}
-      <AnimatePresence>
-        {readyAlertVisible && (
-          <motion.div
-            initial={{ opacity: 0, y: -100 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -100 }}
-            className="fixed top-6 left-1/2 -translate-x-1/2 z-50 w-full max-w-md bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-2xl shadow-2xl p-4 border border-amber-400 flex items-center justify-between gap-4"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-                <Volume2 className="w-5 h-5 text-white animate-bounce" />
-              </div>
-              <div className="flex flex-col text-left">
-                <span className="text-xs font-black uppercase tracking-wider">Order Ready!</span>
-                <span className="text-[11px] opacity-90 leading-tight">Please collect your Cafeteria order from the counter.</span>
-              </div>
-            </div>
-            <button
-              onClick={() => setReadyAlertVisible(false)}
-              className="p-1.5 hover:bg-white/10 rounded-full text-white/80 hover:text-white transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

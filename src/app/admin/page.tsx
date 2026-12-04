@@ -43,8 +43,6 @@ import {
   Phone,
   FileText,
   Send,
-  Leaf,
-  Coffee,
   Menu
 } from "lucide-react";
 import {
@@ -54,8 +52,6 @@ import {
   logoutAction,
   checkAuth,
   uploadPhotoAction,
-  resendReceiptAction,
-  resendEmailReceiptAction,
   updateOrderStatusAction,
   DatabaseSchema,
   EventItem,
@@ -63,8 +59,6 @@ import {
   PhotoItem,
   ManagerItem,
   DoctorItem,
-  PlantItem,
-  CafeMenuItem,
   HealthCheckupCard
 } from "@/app/actions";
 import * as LucideIcons from "lucide-react";
@@ -99,20 +93,9 @@ export default function AdminPage() {
 
   // Database state
   const [db, setDb] = useState<DatabaseSchema | null>(null);
-  const [activeTab, setActiveTab] = useState<"events" | "services" | "photos" | "contacts" | "doctors" | "receipts" | "nursery" | "cafeteria">("events");
-  const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
-  const [resendingReceiptId, setResendingReceiptId] = useState<string | null>(null);
-  const [resendingEmailReceiptId, setResendingEmailReceiptId] = useState<string | null>(null);
-  const [receiptSearchQuery, setReceiptSearchQuery] = useState("");
-  const [receiptServiceFilter, setReceiptServiceFilter] = useState<"all" | "Nursery" | "Cafeteria">("all");
+  const [activeTab, setActiveTab] = useState<"events" | "services" | "photos" | "contacts" | "doctors">("events");
+  const [updatingOrderStatusId, setUpdatingOrderStatusId] = useState<string | null>(null);
 
-  // Nursery states
-  const [editingPlant, setEditingPlant] = useState<PlantItem | null>(null);
-  const [isAddingPlant, setIsAddingPlant] = useState(false);
-
-  // Cafeteria states
-  const [editingCafeItem, setEditingCafeItem] = useState<CafeMenuItem | null>(null);
-  const [isAddingCafeItem, setIsAddingCafeItem] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -127,6 +110,17 @@ export default function AdminPage() {
   const [isAddingDoctor, setIsAddingDoctor] = useState(false);
   
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsMobileMenuOpen(false);
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isMobileMenuOpen]);
 
   // Doctor Camp Poster State
   const [cardSocietyName, setCardSocietyName] = useState("");
@@ -247,7 +241,7 @@ export default function AdminPage() {
   };
 
   // Image Upload handler
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, forEdit: "new" | "edit" | "event" | "plant" | "cafe") => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, forEdit: "new" | "edit" | "event") => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
@@ -328,10 +322,6 @@ export default function AdminPage() {
             });
           } else if (forEdit === "edit") {
             setEditingPhoto((prev) => prev ? { ...prev, src: res.url! } : null);
-          } else if (forEdit === "plant") {
-            setEditingPlant((prev) => prev ? { ...prev, imageSrc: res.url! } : null);
-          } else if (forEdit === "cafe") {
-            setEditingCafeItem((prev) => prev ? { ...prev, imageSrc: res.url! } : null);
           }
         } else {
           showToast("error", res.error || "Image upload failed");
@@ -605,48 +595,6 @@ export default function AdminPage() {
     await saveDatabase(db);
   };
 
-  const handleResendReceipt = async (receiptId: string) => {
-    setResendingReceiptId(receiptId);
-    showToast("info", `Resending WhatsApp receipt for ${receiptId}...`);
-    try {
-      const res = await resendReceiptAction(receiptId);
-      if (res.success) {
-        showToast("success", `Receipt ${receiptId} resent successfully!`);
-        // Refresh database to get updated logs/status
-        const updatedDb = await getDb();
-        setDb(updatedDb);
-      } else {
-        showToast("error", res.error || "Failed to resend receipt.");
-      }
-    } catch (err) {
-      showToast("error", "Server communication failed while resending.");
-    } finally {
-      setResendingReceiptId(null);
-    }
-  };
-
-  const handleResendEmailReceipt = async (receiptId: string) => {
-    setResendingEmailReceiptId(receiptId);
-    showToast("info", `Resending email receipt for ${receiptId}...`);
-    try {
-      const res = await resendEmailReceiptAction(receiptId);
-      if (res.success) {
-        showToast("success", `Email receipt ${receiptId} resent successfully!`);
-        // Refresh database to get updated logs/status
-        const updatedDb = await getDb();
-        setDb(updatedDb);
-      } else {
-        showToast("error", res.error || "Failed to resend email receipt.");
-      }
-    } catch (err) {
-      showToast("error", "Server communication failed while resending email.");
-    } finally {
-      setResendingEmailReceiptId(null);
-    }
-  };
-
-  const [updatingOrderStatusId, setUpdatingOrderStatusId] = useState<string | null>(null);
-
   const handleUpdateOrderStatus = async (receiptId: string, nextStatus: "placed" | "preparing" | "ready" | "completed") => {
     setUpdatingOrderStatusId(receiptId);
     showToast("info", `Updating order status to ${nextStatus.toUpperCase()}...`);
@@ -667,130 +615,6 @@ export default function AdminPage() {
     }
   };
 
-  // Nursery details save
-  const handleSaveNurseryDetails = async () => {
-    if (!db || !db.nursery) return;
-    const success = await saveDatabase(db);
-    if (success) {
-      showToast("success", "Nursery details saved successfully!");
-    }
-  };
-
-  // Plant save (add or edit)
-  const handleSavePlant = async () => {
-    if (!db || !db.nursery || !editingPlant) return;
-    if (!editingPlant.name || !editingPlant.description || editingPlant.price <= 0 || editingPlant.quantity < 0) {
-      showToast("error", "Please fill in all plant fields correctly.");
-      return;
-    }
-
-    let updatedPlants = [...db.nursery.plants];
-    if (isAddingPlant) {
-      updatedPlants.push({
-        ...editingPlant,
-        id: `plant-${Date.now()}`
-      });
-    } else {
-      updatedPlants = updatedPlants.map((p) =>
-        p.id === editingPlant.id ? editingPlant : p
-      );
-    }
-
-    const success = await saveDatabase({
-      ...db,
-      nursery: {
-        ...db.nursery,
-        plants: updatedPlants
-      }
-    });
-
-    if (success) {
-      setEditingPlant(null);
-      setIsAddingPlant(false);
-      showToast("success", "Plant details published successfully!");
-    }
-  };
-
-  // Plant delete
-  const handleDeletePlant = async (id: string) => {
-    if (!db || !db.nursery) return;
-    if (!confirm("Are you sure you want to delete this plant?")) return;
-
-    const updatedPlants = db.nursery.plants.filter((p) => p.id !== id);
-    const success = await saveDatabase({
-      ...db,
-      nursery: {
-        ...db.nursery,
-        plants: updatedPlants
-      }
-    });
-    if (success) {
-      showToast("success", "Plant deleted successfully!");
-    }
-  };
-
-  // Cafeteria details save
-  const handleSaveCafeteriaDetails = async () => {
-    if (!db || !db.cafeteria) return;
-    const success = await saveDatabase(db);
-    if (success) {
-      showToast("success", "Cafeteria details saved successfully!");
-    }
-  };
-
-  // Cafe item save (add or edit)
-  const handleSaveCafeItem = async () => {
-    if (!db || !db.cafeteria || !editingCafeItem) return;
-    if (!editingCafeItem.name || !editingCafeItem.description || editingCafeItem.price <= 0 || editingCafeItem.quantity < 0) {
-      showToast("error", "Please fill in all menu item fields correctly.");
-      return;
-    }
-
-    let updatedMenu = [...db.cafeteria.menu];
-    if (isAddingCafeItem) {
-      updatedMenu.push({
-        ...editingCafeItem,
-        id: `cafe-${Date.now()}`
-      });
-    } else {
-      updatedMenu = updatedMenu.map((item) =>
-        item.id === editingCafeItem.id ? editingCafeItem : item
-      );
-    }
-
-    const success = await saveDatabase({
-      ...db,
-      cafeteria: {
-        ...db.cafeteria,
-        menu: updatedMenu
-      }
-    });
-
-    if (success) {
-      setEditingCafeItem(null);
-      setIsAddingCafeItem(false);
-      showToast("success", "Menu item published successfully!");
-    }
-  };
-
-  // Cafe item delete
-  const handleDeleteCafeItem = async (id: string) => {
-    if (!db || !db.cafeteria) return;
-    if (!confirm("Are you sure you want to delete this menu item?")) return;
-
-    const updatedMenu = db.cafeteria.menu.filter((item) => item.id !== id);
-    const success = await saveDatabase({
-      ...db,
-      cafeteria: {
-        ...db.cafeteria,
-        menu: updatedMenu
-      }
-    });
-    if (success) {
-      showToast("success", "Menu item deleted successfully!");
-    }
-  };
-
   // Render Spinner during load
   if (loading) {
     return (
@@ -804,7 +628,7 @@ export default function AdminPage() {
   // Render Login screen if not logged in
   if (!authenticated) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6 relative overflow-hidden">
+      <div className="min-h-[100svh] flex items-center justify-center bg-slate-50 p-4 sm:p-6 relative overflow-hidden">
         {/* Glow bubbles */}
         <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] rounded-full bg-sky-500/5 blur-[120px] pointer-events-none" />
         <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] rounded-full bg-indigo-500/5 blur-[120px] pointer-events-none" />
@@ -813,7 +637,7 @@ export default function AdminPage() {
           initial={{ opacity: 0, y: 30, scale: 0.95 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ type: "spring", damping: 25, stiffness: 120 }}
-          className="relative max-w-md w-full bg-white border border-slate-200 p-10 rounded-[32px] shadow-xl flex flex-col items-center text-center gap-6"
+          className="relative max-w-md w-full bg-white border border-slate-200 p-6 sm:p-10 rounded-3xl sm:rounded-[32px] shadow-xl flex flex-col items-center text-center gap-5 sm:gap-6"
         >
           {/* Logo Icon */}
           <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 shadow-md bg-white flex items-center justify-center">
@@ -825,7 +649,7 @@ export default function AdminPage() {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <h1 className="text-2xl font-black text-slate-900 font-display tracking-tight leading-none">
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 font-display tracking-tight leading-tight">
               Kohinoor Commercial II
             </h1>
             <span className="text-[10px] text-sky-600 font-extrabold uppercase tracking-widest">
@@ -893,7 +717,7 @@ export default function AdminPage() {
   return (
     <div className="fixed inset-0 z-[100] flex flex-col overflow-hidden bg-slate-50 text-navy-900 font-sans">
       {/* Dynamic Toast Notifications */}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-3 max-w-sm w-full">
+      <div className="fixed inset-x-3 bottom-3 z-50 flex flex-col gap-3 sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-full sm:max-w-sm">
         <AnimatePresence>
           {toasts.map((toast) => (
             <motion.div
@@ -921,13 +745,17 @@ export default function AdminPage() {
       {/* 1. TOP HEADER NAVIGATION */}
       <header className="z-40 bg-[#0f172a] text-white py-2.5 md:py-3 px-4 md:px-6 flex items-center justify-between shrink-0 shadow-md relative">
         <div className="flex items-center gap-3 md:gap-4">
-          <button 
-            className="md:hidden p-1.5 -ml-1.5 text-slate-300 hover:text-white transition-colors"
+          <button
+            type="button"
+            aria-label={isMobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={isMobileMenuOpen}
+            aria-controls="admin-navigation"
+            className="md:hidden min-h-11 min-w-11 -ml-2 inline-flex items-center justify-center rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           >
             {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
           </button>
-          <div className="hidden md:flex w-7 h-7 md:w-8 md:h-8 rounded bg-white items-center justify-center p-1 shrink-0">
+          <div className="flex w-7 h-7 md:w-8 md:h-8 rounded bg-white items-center justify-center p-1 shrink-0">
             <img src="/images/logo.png" alt="Kohinoor Logo" className="h-full w-full object-contain" />
           </div>
           <span className="text-[14px] md:text-[15px] font-semibold tracking-tight truncate max-w-[150px] md:max-w-none">
@@ -945,7 +773,8 @@ export default function AdminPage() {
           <span className="hidden sm:inline text-[13px] font-medium text-slate-300">Welcome, Admin</span>
           <button 
             onClick={handleLogout}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/10 text-slate-300 hover:text-rose-400 border border-slate-700 hover:border-rose-500/30 transition-all text-[12px] md:text-[13px] font-medium"
+            aria-label="Log out"
+            className="min-h-10 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/10 text-slate-300 hover:text-rose-400 border border-slate-700 hover:border-rose-500/30 transition-all text-[12px] md:text-[13px] font-medium"
           >
             <LogOut className="w-3.5 h-3.5 md:w-4 md:h-4" />
             <span className="hidden md:inline">Logout</span>
@@ -967,10 +796,10 @@ export default function AdminPage() {
       </AnimatePresence>
 
       {/* 2. BODY CONTENT PANEL */}
-      <div className="flex flex-col md:flex-row flex-1 overflow-hidden relative">
+      <div className="flex min-h-0 flex-col md:flex-row flex-1 overflow-hidden relative">
         
         {/* Left Panel Sidebar */}
-        <aside className={`absolute md:relative z-40 w-64 md:w-64 shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between h-full overflow-y-auto transition-transform duration-300 ease-in-out shadow-lg md:shadow-none ${
+        <aside id="admin-navigation" aria-label="Admin sections" className={`absolute md:relative z-40 w-[min(18rem,calc(100vw-2.5rem))] md:w-64 shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between h-full overflow-y-auto overscroll-contain transition-transform duration-300 ease-in-out shadow-xl md:shadow-none ${
           isMobileMenuOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         }`}>
           <div className="flex flex-col p-4 gap-1">
@@ -983,7 +812,7 @@ export default function AdminPage() {
               </span>
             </div>
             <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-3 mb-2">
-              MENU
+              Workspace
             </span>
             {[
               { id: "events", label: "Community Events", icon: Calendar },
@@ -991,9 +820,6 @@ export default function AdminPage() {
               { id: "doctors", label: "Visiting Doctors", icon: Heart },
               { id: "photos", label: "Interactive Gallery", icon: ImageIcon },
               { id: "contacts", label: "Contacts & Directory", icon: PhoneCall },
-              { id: "nursery", label: "Plant Nursery", icon: Leaf },
-              { id: "cafeteria", label: "Cafeteria Menu", icon: Coffee },
-              { id: "receipts", label: "Receipts & WhatsApp Logs", icon: FileText },
             ].map((tab) => {
               const TabIcon = tab.icon;
               const isSelected = activeTab === tab.id;
@@ -1008,14 +834,10 @@ export default function AdminPage() {
                     setEditingPhoto(null);
                     setEditingDoctor(null);
                     setIsAddingDoctor(false);
-                    setEditingPlant(null);
-                    setIsAddingPlant(false);
-                    setEditingCafeItem(null);
-                    setIsAddingCafeItem(false);
                     // Close mobile menu
                     setIsMobileMenuOpen(false);
                   }}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-lg w-full text-left transition-all ${
+                  className={`flex items-center gap-3 min-h-11 px-3 py-2.5 rounded-xl w-full text-left transition-all ${
                     isSelected
                       ? "bg-blue-50 text-blue-600 font-semibold"
                       : "hover:bg-slate-50 text-slate-600 font-medium"
@@ -1045,7 +867,7 @@ export default function AdminPage() {
         </aside>
 
         {/* Right Panel Main Data Dashboard */}
-        <main className="flex-1 overflow-y-auto bg-[#F8FAFC] p-4 md:p-8">
+        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-[#F8FAFC] p-3 sm:p-5 lg:p-8">
           <div className="max-w-5xl mx-auto flex flex-col gap-5 md:gap-6">
             
             {/* ==============================================================
@@ -1060,12 +882,6 @@ export default function AdminPage() {
                   </div>
                   <div className="flex items-center gap-2 md:gap-3 w-full md:w-auto">
                     <button
-                      onClick={handleLogout}
-                      className="flex-1 md:flex-none px-3 md:px-4 py-2.5 md:py-2 bg-white border border-slate-200 text-slate-600 rounded-lg text-[12px] md:text-[13px] font-medium hover:bg-slate-50 transition-colors text-center"
-                    >
-                      Logout
-                    </button>
-                    <button
                       onClick={() => {
                         setIsAddingEvent(true);
                         setEditingEvent({
@@ -1078,7 +894,7 @@ export default function AdminPage() {
                           highlights: []
                         });
                       }}
-                      className="flex-1 md:flex-none flex justify-center items-center gap-1.5 px-3 md:px-4 py-2.5 md:py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[12px] md:text-[13px] font-medium transition-colors"
+                      className="flex-1 md:flex-none min-h-11 flex justify-center items-center gap-1.5 px-3 md:px-4 py-2.5 md:py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[12px] md:text-[13px] font-medium transition-colors"
                     >
                       <Plus className="w-4 h-4 shrink-0" />
                       <span>Add Event</span>
@@ -1091,7 +907,7 @@ export default function AdminPage() {
                   <motion.div
                     initial={{ opacity: 0, y: 15 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="bg-white border border-sky-300 p-8 rounded-xl shadow-md flex flex-col gap-6"
+                    className="bg-white border border-sky-300 p-5 sm:p-8 rounded-xl shadow-md flex flex-col gap-5 sm:gap-6"
                   >
                     <div className="flex justify-between items-center pb-4 border-b border-slate-100">
                       <h3 className="text-sm font-bold uppercase tracking-wider text-sky-600 flex items-center gap-2">
@@ -1260,13 +1076,13 @@ export default function AdminPage() {
                           setEditingEvent(null);
                           setIsAddingEvent(false);
                         }}
-                        className="px-5 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 text-xs font-bold text-slate-500 hover:text-navy-800 transition-colors"
+                        className="min-h-11 px-5 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 text-xs font-bold text-slate-500 hover:text-navy-800 transition-colors"
                       >
                         Cancel
                       </button>
                       <button
                         onClick={handleSaveEvent}
-                        className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/10 transition-colors"
+                        className="min-h-11 flex items-center justify-center gap-1.5 px-6 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/10 transition-colors"
                       >
                         <Save className="w-4 h-4" />
                         <span>Publish Event</span>
@@ -1356,7 +1172,7 @@ export default function AdminPage() {
                 ============================================================== */}
             {activeTab === "services" && db && (
               <div className="flex flex-col gap-6">
-                <div className="flex justify-between items-center bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 bg-white border border-slate-200/50 p-4 sm:p-6 rounded-xl shadow-sm">
                   <div className="flex flex-col gap-0.5">
                     <h2 className="text-lg font-black text-navy-900 leading-none">Healthcare & Medical Services</h2>
                     <p className="text-xs text-slate-500">Manage standby response systems, clinics, or welfare schedules.</p>
@@ -1374,7 +1190,7 @@ export default function AdminPage() {
                         glowColor: "from-rose-500/20 to-red-600/30"
                       });
                     }}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all"
+                    className="min-h-11 w-full sm:w-auto justify-center flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Add Service</span>
@@ -1386,7 +1202,7 @@ export default function AdminPage() {
                   <motion.div
                     initial={{ opacity: 0, y: 15 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="bg-white border border-sky-300 p-8 rounded-xl shadow-md flex flex-col gap-6"
+                    className="bg-white border border-sky-300 p-5 sm:p-8 rounded-xl shadow-md flex flex-col gap-5 sm:gap-6"
                   >
                     <div className="flex justify-between items-center pb-4 border-b border-slate-100">
                       <h3 className="text-sm font-bold uppercase tracking-wider text-sky-600 flex items-center gap-2">
@@ -1553,7 +1369,7 @@ export default function AdminPage() {
                 {/* Services list */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {db.services.length === 0 ? (
-                    <div className="col-span-2 text-center py-12 bg-white border border-slate-200 p-8 rounded-xl text-slate-400 text-xs font-bold shadow-sm">
+                    <div className="col-span-2 text-center py-12 bg-white border border-slate-200 p-5 sm:p-8 rounded-xl text-slate-400 text-xs font-bold shadow-sm">
                       No services currently listed. Click "Add Service" to create one!
                     </div>
                   ) : (
@@ -1620,7 +1436,7 @@ export default function AdminPage() {
                 ============================================================== */}
             {activeTab === "photos" && db && (
               <div className="flex flex-col gap-6">
-                <div className="flex justify-between items-center bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 bg-white border border-slate-200/50 p-4 sm:p-6 rounded-xl shadow-sm">
                   <div className="flex flex-col gap-0.5">
                     <h2 className="text-lg font-black text-navy-900 leading-none">Interactive Photo Gallery</h2>
                     <p className="text-xs text-slate-500">Add interior, exterior, walkways or lounge photos of Tower 2.</p>
@@ -1637,7 +1453,7 @@ export default function AdminPage() {
                         description: ""
                       });
                     }}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all"
+                    className="min-h-11 w-full sm:w-auto justify-center flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Add Photo</span>
@@ -1649,7 +1465,7 @@ export default function AdminPage() {
                   <motion.div
                     initial={{ opacity: 0, y: 15 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="bg-white border border-sky-300 p-8 rounded-xl shadow-md flex flex-col gap-6"
+                    className="bg-white border border-sky-300 p-5 sm:p-8 rounded-xl shadow-md flex flex-col gap-5 sm:gap-6"
                   >
                     <div className="flex justify-between items-center pb-4 border-b border-slate-100">
                       <h3 className="text-sm font-bold uppercase tracking-wider text-sky-600 flex items-center gap-2">
@@ -1818,7 +1634,7 @@ export default function AdminPage() {
                 {/* Photo Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
                   {db.photos.length === 0 ? (
-                    <div className="col-span-3 text-center py-12 bg-white border border-slate-200 p-8 rounded-xl text-slate-400 text-xs font-bold">
+                    <div className="col-span-3 text-center py-12 bg-white border border-slate-200 p-5 sm:p-8 rounded-xl text-slate-400 text-xs font-bold">
                       No gallery photos currently uploaded. Click "Add Photo" to begin!
                     </div>
                   ) : (
@@ -1885,14 +1701,14 @@ export default function AdminPage() {
                 ============================================================== */}
             {activeTab === "contacts" && db && (
               <div className="flex flex-col gap-6">
-                <div className="flex justify-between items-center bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 bg-white border border-slate-200/50 p-4 sm:p-6 rounded-xl shadow-sm">
                   <div className="flex flex-col gap-0.5">
                     <h2 className="text-lg font-black text-navy-900 leading-none">Contacts & Corporate Directory</h2>
                     <p className="text-xs text-slate-500">Update site physical coordinates and property facility hotlines.</p>
                   </div>
                   <button
                     onClick={handlePublishContacts}
-                    className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all"
+                    className="min-h-11 w-full sm:w-auto justify-center flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all"
                   >
                     <Save className="w-4 h-4" />
                     <span>Publish Directory</span>
@@ -1902,7 +1718,7 @@ export default function AdminPage() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   
                   {/* Left Column: HQ Address Details */}
-                  <div className="bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm flex flex-col gap-5">
+                  <div className="bg-white border border-slate-200/50 p-4 sm:p-6 rounded-xl shadow-sm flex flex-col gap-5">
                     <h3 className="text-xs font-black uppercase text-sky-600 tracking-wider flex items-center gap-1.5">
                       <MapPin className="w-4.5 h-4.5" />
                       <span>Corporate HQ Coordinates</span>
@@ -1943,7 +1759,7 @@ export default function AdminPage() {
                   </div>
 
                   {/* Right Column: Contact Managers List */}
-                  <div className="bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm flex flex-col gap-5">
+                  <div className="bg-white border border-slate-200/50 p-4 sm:p-6 rounded-xl shadow-sm flex flex-col gap-5">
                     <div className="flex justify-between items-center">
                       <h3 className="text-xs font-black uppercase text-sky-600 tracking-wider flex items-center gap-1.5">
                         <PhoneCall className="w-4.5 h-4.5" />
@@ -2056,7 +1872,7 @@ export default function AdminPage() {
 
             {activeTab === "doctors" && db && (
               <div className="flex flex-col gap-6">
-                <div className="flex justify-between items-center bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 bg-white border border-slate-200/50 p-4 sm:p-6 rounded-xl shadow-sm">
                   <div className="flex flex-col gap-0.5">
                     <h2 className="text-lg font-black text-navy-900 leading-none">Visiting Doctors & Specialists</h2>
                     <p className="text-xs text-slate-500">Manage names, schedules, contact details, and booking redirects.</p>
@@ -2075,7 +1891,7 @@ export default function AdminPage() {
                         bookingLink: ""
                       });
                     }}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all"
+                    className="min-h-11 w-full sm:w-auto justify-center flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Add Doctor</span>
@@ -2083,7 +1899,7 @@ export default function AdminPage() {
                 </div>
 
                 {/* Doctor Camp Poster Settings Form */}
-                <div className="bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm flex flex-col gap-5">
+                <div className="bg-white border border-slate-200/50 p-4 sm:p-6 rounded-xl shadow-sm flex flex-col gap-5">
                   <h3 className="text-xs font-black uppercase text-sky-600 tracking-wider flex items-center gap-1.5">
                     <Settings className="w-4.5 h-4.5" />
                     <span>Doctor Camp Poster Card Settings</span>
@@ -2188,7 +2004,7 @@ export default function AdminPage() {
                   <motion.div
                     initial={{ opacity: 0, y: 15 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="bg-white border border-sky-300 p-8 rounded-xl shadow-md flex flex-col gap-6"
+                    className="bg-white border border-sky-300 p-5 sm:p-8 rounded-xl shadow-md flex flex-col gap-5 sm:gap-6"
                   >
                     <div className="flex justify-between items-center pb-4 border-b border-slate-100">
                       <h3 className="text-sm font-bold uppercase tracking-wider text-sky-600 flex items-center gap-2">
@@ -2393,912 +2209,6 @@ export default function AdminPage() {
                       No doctors currently registered in database.
                     </div>
                   )}
-                </div>
-              </div>
-            )}
-
-            {activeTab === "receipts" && db && (
-              <div className="flex flex-col gap-6">
-                <div className="bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="flex flex-col gap-0.5">
-                    <h2 className="text-lg font-black text-navy-900 leading-none">Receipts & Email Delivery</h2>
-                    <p className="text-xs text-slate-500">Track occupant service orders, view email receipt statuses, and trigger manual delivery retries.</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <input
-                      type="text"
-                      value={receiptSearchQuery}
-                      onChange={(e) => setReceiptSearchQuery(e.target.value)}
-                      placeholder="Search Customer, Email, Phone, ID..."
-                      className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-sky-500 bg-slate-50 text-slate-700 min-w-[220px]"
-                    />
-                    <select
-                      value={receiptServiceFilter}
-                      onChange={(e) => setReceiptServiceFilter(e.target.value as any)}
-                      className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-sky-500 bg-slate-50 text-slate-700"
-                    >
-                      <option value="all">All Services</option>
-                      <option value="Nursery">Nursery</option>
-                      <option value="Cafeteria">Cafeteria</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  {/* Left Column: Receipts List */}
-                  <div className={`bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm flex flex-col gap-5 ${selectedReceiptId ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
-                    {(() => {
-                      const ordersList = db.orders || [];
-                      const filteredOrders = ordersList.filter((order) => {
-                        if (receiptServiceFilter !== "all" && order.serviceType !== receiptServiceFilter) {
-                          return false;
-                        }
-                        if (receiptSearchQuery.trim()) {
-                          const query = receiptSearchQuery.toLowerCase();
-                          const nameMatch = order.customerName.toLowerCase().includes(query);
-                          const emailMatch = order.customerEmail.toLowerCase().includes(query);
-                          const phoneMatch = order.customerPhone.includes(query);
-                          const receiptMatch = order.receiptNumber.toLowerCase().includes(query);
-                          const orderIdMatch = order.orderId.toLowerCase().includes(query);
-                          return nameMatch || emailMatch || phoneMatch || receiptMatch || orderIdMatch;
-                        }
-                        return true;
-                      });
-
-                      return (
-                        <>
-                          <h3 className="text-xs font-black uppercase text-sky-600 tracking-wider flex items-center gap-1.5">
-                            <FileText className="w-4.5 h-4.5" />
-                            <span>Order Receipts History ({filteredOrders.length})</span>
-                          </h3>
-
-                          <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs border-collapse">
-                              <thead>
-                                <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
-                                  <th className="pb-3 pr-2">Receipt ID</th>
-                                  <th className="pb-3 pr-2">Customer</th>
-                                  <th className="pb-3 pr-2">Service</th>
-                                  <th className="pb-3 pr-2 text-right">Total</th>
-                                  <th className="pb-3 pr-2 text-center">Email Status</th>
-                                  <th className="pb-3 text-center">Actions</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {filteredOrders.length === 0 ? (
-                                  <tr>
-                                    <td colSpan={6} className="text-center py-8 text-slate-400 font-bold">
-                                      No purchase receipts found matching criteria.
-                                    </td>
-                                  </tr>
-                                ) : (
-                                  [...filteredOrders]
-                                    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-                                    .map((order) => {
-                                      const log = db.receiptLogs?.find((l) => l.receiptId === order.receiptNumber);
-                                      const emailStatus = log?.emailStatus || "pending";
-                                      const isSelected = selectedReceiptId === order.receiptNumber;
-                                      return (
-                                        <tr 
-                                          key={order.receiptNumber} 
-                                          className={`border-b border-slate-100/60 hover:bg-slate-50/50 transition-all cursor-pointer ${isSelected ? 'bg-sky-50/30' : ''}`}
-                                          onClick={() => setSelectedReceiptId(order.receiptNumber === selectedReceiptId ? null : order.receiptNumber)}
-                                        >
-                                          <td className="py-3.5 pr-2 font-mono font-bold text-slate-700">
-                                            {order.receiptNumber}
-                                            <span className="block text-[10px] text-slate-400 font-normal font-sans mt-0.5">
-                                              {new Date(order.createdAt).toLocaleString()}
-                                            </span>
-                                          </td>
-                                          <td className="py-3.5 pr-2">
-                                            <span className="font-semibold text-slate-800 block leading-tight">{order.customerName}</span>
-                                            <span className="text-slate-500 font-mono text-[10px]">{order.customerPhone}</span>
-                                          </td>
-                                          <td className="py-3.5 pr-2">
-                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                              order.serviceType === "Nursery" 
-                                                ? "bg-emerald-50 text-emerald-700 border border-emerald-100" 
-                                                : "bg-amber-50 text-amber-700 border border-amber-100"
-                                            }`}>
-                                              {order.serviceType}
-                                            </span>
-                                          </td>
-                                          <td className="py-3.5 pr-2 text-right font-black text-slate-900">
-                                            ₹{order.amount}
-                                          </td>
-                                          <td className="py-3.5 pr-2 text-center">
-                                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                              emailStatus === "sent" 
-                                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200" 
-                                                : emailStatus === "failed"
-                                                ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                                : "bg-slate-50 text-slate-600 border border-slate-200"
-                                            }`}>
-                                              {emailStatus === "sent" && <CheckCircle className="w-3 h-3 text-emerald-600" />}
-                                              {emailStatus === "failed" && <AlertCircle className="w-3 h-3 text-rose-600" />}
-                                              {emailStatus === "pending" && <Loader2 className="w-3 h-3 animate-spin text-slate-500" />}
-                                              <span className="capitalize">{emailStatus}</span>
-                                            </span>
-                                          </td>
-                                          <td className="py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
-                                            <div className="flex items-center justify-center gap-1.5">
-                                              <a 
-                                                href={`/receipt/${order.receiptNumber}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-navy-900 shadow-sm transition-all"
-                                                title="View Secure Portal"
-                                              >
-                                                <ExternalLink className="w-3.5 h-3.5" />
-                                              </a>
-                                              <a 
-                                                href={`/api/receipts/${order.receiptNumber}/pdf`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-navy-900 shadow-sm transition-all"
-                                                title="Download PDF"
-                                              >
-                                                <FileText className="w-3.5 h-3.5" />
-                                              </a>
-                                              <button
-                                                onClick={() => handleResendEmailReceipt(order.receiptNumber)}
-                                                disabled={resendingEmailReceiptId === order.receiptNumber}
-                                                className={`p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-navy-900 shadow-sm transition-all ${
-                                                  resendingEmailReceiptId === order.receiptNumber ? 'opacity-50 cursor-not-allowed' : ''
-                                                }`}
-                                                title="Resend Email"
-                                              >
-                                                {resendingEmailReceiptId === order.receiptNumber ? (
-                                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
-                                                ) : (
-                                                  <Mail className="w-3.5 h-3.5" />
-                                                )}
-                                              </button>
-                                            </div>
-                                          </td>
-                                        </tr>
-                                      );
-                                    })
-                                )}
-                              </tbody>
-                            </table>
-                          </div>
-                        </>
-                      );
-                    })()}
-                  </div>
-
-                  {/* Right Column: Selected Receipt Details & Email Logs */}
-                  {selectedReceiptId && (() => {
-                    const order = db.orders?.find(o => o.receiptNumber === selectedReceiptId);
-                    if (!order) return null;
-                    const log = db.receiptLogs?.find(l => l.receiptId === order.receiptNumber);
-                    return (
-                      <div className="lg:col-span-5 bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm flex flex-col gap-6 sticky top-24">
-                        <div className="flex justify-between items-start border-b border-slate-100 pb-4">
-                          <div>
-                            <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Selected Receipt</span>
-                            <h3 className="text-base font-black text-navy-900 font-mono leading-none mt-1">{order.receiptNumber}</h3>
-                          </div>
-                          <button 
-                            onClick={() => setSelectedReceiptId(null)}
-                            className="p-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        {/* Customer Information */}
-                        <div className="flex flex-col gap-2">
-                          <h4 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Customer Details</h4>
-                          <div className="bg-slate-50/50 border border-slate-100 p-4 rounded-xl flex flex-col gap-2">
-                            <div className="flex justify-between text-xs">
-                              <span className="text-slate-500 font-medium">Name:</span>
-                              <span className="font-semibold text-slate-800">{order.customerName}</span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="text-slate-500 font-medium">Phone Number:</span>
-                              <span className="font-mono font-semibold text-slate-800">{order.customerPhone}</span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="text-slate-500 font-medium">Email Address:</span>
-                              <span className="font-semibold text-slate-800">{order.customerEmail}</span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="text-slate-500 font-medium">Order Date:</span>
-                              <span className="font-semibold text-slate-800">{new Date(order.createdAt).toLocaleString()}</span>
-                            </div>
-                            <div className="flex justify-between text-xs">
-                              <span className="text-slate-500 font-medium">Order ID:</span>
-                              <span className="font-mono text-slate-600">{order.orderId}</span>
-                            </div>
-                            <div className="flex justify-between text-xs border-t border-slate-100 pt-2">
-                              <span className="text-slate-500 font-medium">Receipt PDF:</span>
-                              <a 
-                                href={`/api/receipts/${order.receiptNumber}/pdf`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-sky-600 hover:text-sky-700 font-bold underline"
-                              >
-                                View / Download PDF
-                              </a>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Ordered Items */}
-                        <div className="flex flex-col gap-2">
-                          <h4 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Line Items</h4>
-                          <div className="border border-slate-100 rounded-xl overflow-hidden text-xs">
-                            <div className="bg-slate-50 px-4 py-2 border-b border-slate-100 font-bold text-slate-500 grid grid-cols-12">
-                              <span className="col-span-6">Item</span>
-                              <span className="col-span-2 text-center">Qty</span>
-                              <span className="col-span-4 text-right">Price</span>
-                            </div>
-                            <div className="divide-y divide-slate-100 max-h-[150px] overflow-y-auto">
-                              {order.items.map((item, idx) => (
-                                <div key={idx} className="px-4 py-2.5 grid grid-cols-12 text-slate-700 font-medium">
-                                  <span className="col-span-6 truncate font-semibold">{item.name}</span>
-                                  <span className="col-span-2 text-center text-slate-500">{item.quantity}</span>
-                                  <span className="col-span-4 text-right font-bold">₹{item.price * item.quantity}</span>
-                                </div>
-                              ))}
-                            </div>
-                            <div className="bg-sky-50/30 px-4 py-3 border-t border-slate-100 font-black text-slate-900 flex justify-between items-center">
-                              <span>Total Paid:</span>
-                              <span>₹{order.amount}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Live Order Status (Zomato/Swiggy style) */}
-                        <div className="flex flex-col gap-2">
-                          <h4 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Live Order Status (Swiggy / Zomato)</h4>
-                          <div className="bg-slate-50/50 border border-slate-100 p-4 rounded-xl flex flex-col gap-3 text-xs">
-                            <div className="flex justify-between items-center">
-                              <span className="text-slate-500 font-medium">Current Status:</span>
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                order.orderStatus === "completed"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : order.orderStatus === "ready"
-                                  ? "bg-sky-50 text-sky-700 border border-sky-200"
-                                  : order.orderStatus === "preparing"
-                                  ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                  : "bg-blue-50 text-blue-700 border border-blue-200"
-                              }`}>
-                                {order.orderStatus || "placed"}
-                              </span>
-                            </div>
-                            <div className="flex flex-col gap-1.5 pt-2 border-t border-slate-100">
-                              <span className="text-[10px] text-slate-400 font-bold uppercase">Update Status:</span>
-                              <div className="grid grid-cols-4 gap-1.5">
-                                {["placed", "preparing", "ready", "completed"].map((st) => (
-                                  <button
-                                    key={st}
-                                    onClick={() => handleUpdateOrderStatus(order.receiptNumber, st as any)}
-                                    disabled={updatingOrderStatusId === order.receiptNumber}
-                                    className={`py-2 rounded-lg text-[8.5px] font-black uppercase tracking-wider transition-all border text-center ${
-                                      (order.orderStatus || "placed") === st
-                                        ? "bg-sky-500 text-white border-sky-500 shadow-sm"
-                                        : "bg-white text-slate-650 border-slate-200 hover:bg-slate-50 cursor-pointer"
-                                    }`}
-                                  >
-                                    {st === "placed" ? "Confirm" : st === "preparing" ? "Cook" : st === "ready" ? "Ready" : "Done"}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Email Delivery Logs */}
-                        <div className="flex flex-col gap-2">
-                          <div className="flex justify-between items-center">
-                            <h4 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Email Dispatch Status</h4>
-                            <button
-                              onClick={() => handleResendEmailReceipt(order.receiptNumber)}
-                              disabled={resendingEmailReceiptId === order.receiptNumber}
-                              className="px-3 py-1.5 rounded-lg bg-blue-500 hover:bg-blue-600 text-white text-[10px] font-bold shadow-md shadow-blue-500/10 transition-all flex items-center gap-1 cursor-pointer"
-                            >
-                              {resendingEmailReceiptId === order.receiptNumber ? (
-                                <Loader2 className="w-3 animate-spin text-white" />
-                              ) : (
-                                <Mail className="w-3 h-3 text-white" />
-                              )}
-                              <span>Send Receipt</span>
-                            </button>
-                          </div>
-                          <div className="border border-slate-100 rounded-xl p-4 flex flex-col gap-3 text-xs">
-                            <div className="flex justify-between">
-                              <span className="text-slate-500 font-medium">Email Status:</span>
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                log?.emailStatus === "sent"
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : log?.emailStatus === "failed"
-                                  ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                  : "bg-slate-50 text-slate-600 border border-slate-200"
-                              }`}>
-                                <span className="capitalize">{log?.emailStatus || "Pending"}</span>
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-slate-500 font-medium">Last Attempt:</span>
-                              <span className="font-semibold text-slate-800 font-mono">
-                                {log?.emailSentAt ? new Date(log.emailSentAt).toLocaleString() : "Never"}
-                              </span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-slate-500 font-medium">Total Retries:</span>
-                              <span className="font-semibold text-slate-850 font-mono">{log?.resendCount || 0}</span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-              </div>
-            )}
-
-            {activeTab === "nursery" && db && db.nursery && (
-              <div className="flex flex-col gap-6">
-                {/* Header */}
-                <div className="flex justify-between items-center bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm">
-                  <div className="flex flex-col gap-0.5">
-                    <h2 className="text-lg font-black text-navy-900 leading-none">Plant Nursery Management</h2>
-                    <p className="text-xs text-slate-500">Edit Nursery contact info, description, and manage the plant catalog.</p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setIsAddingPlant(true);
-                      setEditingPlant({
-                        id: "",
-                        name: "",
-                        description: "",
-                        price: 0,
-                        imageSrc: "/images/snake_plant.png",
-                        quantity: 10
-                      });
-                    }}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Add Plant</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  {/* Left Column: Nursery Configuration Details */}
-                  <div className="lg:col-span-4 bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm flex flex-col gap-5">
-                    <h3 className="text-xs font-black uppercase text-sky-600 tracking-wider flex items-center gap-1.5">
-                      <Settings className="w-4.5 h-4.5" />
-                      <span>Nursery Details</span>
-                    </h3>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Description</label>
-                      <textarea
-                        value={db.nursery.description}
-                        onChange={(e) => {
-                          const updatedNursery = { ...db.nursery!, description: e.target.value };
-                          setDb({ ...db, nursery: updatedNursery });
-                        }}
-                        rows={4}
-                        className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 resize-none leading-relaxed text-slate-700 font-semibold"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Location</label>
-                      <input
-                        type="text"
-                        value={db.nursery.location}
-                        onChange={(e) => {
-                          const updatedNursery = { ...db.nursery!, location: e.target.value };
-                          setDb({ ...db, nursery: updatedNursery });
-                        }}
-                        className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 text-slate-700 font-semibold"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Timings</label>
-                      <input
-                        type="text"
-                        value={db.nursery.timing}
-                        onChange={(e) => {
-                          const updatedNursery = { ...db.nursery!, timing: e.target.value };
-                          setDb({ ...db, nursery: updatedNursery });
-                        }}
-                        className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 text-slate-700 font-semibold"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Contact Phone</label>
-                      <input
-                        type="text"
-                        value={db.nursery.contact}
-                        onChange={(e) => {
-                          const updatedNursery = { ...db.nursery!, contact: e.target.value };
-                          setDb({ ...db, nursery: updatedNursery });
-                        }}
-                        className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 text-slate-700 font-semibold"
-                      />
-                    </div>
-
-                    <button
-                      onClick={handleSaveNurseryDetails}
-                      className="w-full flex items-center justify-center gap-1.5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer"
-                    >
-                      <Save className="w-4 h-4" />
-                      <span>Publish Details</span>
-                    </button>
-                  </div>
-
-                  {/* Right Column: Plants Grid Catalog */}
-                  <div className="lg:col-span-8 flex flex-col gap-6">
-                    {/* Plant Catalog Editor Form */}
-                    {editingPlant && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 15 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="bg-white border border-sky-300 p-6 rounded-xl shadow-md flex flex-col gap-5"
-                      >
-                        <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-sky-600 flex items-center gap-1.5">
-                            {isAddingPlant ? <Plus className="w-4 h-4" /> : <Edit className="w-4 h-4" />}
-                            <span>{isAddingPlant ? "Add Catalog Plant" : "Edit Plant Details"}</span>
-                          </h3>
-                          <button
-                            onClick={() => {
-                              setEditingPlant(null);
-                              setIsAddingPlant(false);
-                            }}
-                            className="text-slate-400 hover:text-slate-600"
-                          >
-                            <X className="w-5 h-5" />
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Plant Name</label>
-                            <input
-                              type="text"
-                              value={editingPlant.name}
-                              onChange={(e) => setEditingPlant({ ...editingPlant, name: e.target.value })}
-                              placeholder="e.g. Ficus Bonsai"
-                              className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 font-semibold"
-                            />
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Price (₹)</label>
-                            <input
-                              type="number"
-                              value={editingPlant.price}
-                              onChange={(e) => setEditingPlant({ ...editingPlant, price: Number(e.target.value) })}
-                              className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 font-semibold"
-                            />
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Stock Quantity</label>
-                            <input
-                              type="number"
-                              value={editingPlant.quantity}
-                              onChange={(e) => setEditingPlant({ ...editingPlant, quantity: Number(e.target.value) })}
-                              className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 font-semibold"
-                            />
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Image Link URL</label>
-                            <div className="flex gap-2">
-                              <input
-                                type="text"
-                                value={editingPlant.imageSrc}
-                                onChange={(e) => setEditingPlant({ ...editingPlant, imageSrc: e.target.value })}
-                                className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs flex-grow focus:outline-none focus:border-sky-500 bg-slate-50/50 text-slate-700 font-semibold"
-                              />
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleImageUpload(e, "plant")}
-                                className="hidden"
-                                id="plant-image-upload"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => document.getElementById("plant-image-upload")?.click()}
-                                className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5 shrink-0 transition-colors"
-                              >
-                                {uploadingImage ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                                <span>Upload</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-col gap-1.5">
-                          <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Description</label>
-                          <textarea
-                            value={editingPlant.description}
-                            onChange={(e) => setEditingPlant({ ...editingPlant, description: e.target.value })}
-                            rows={3}
-                            placeholder="Detailed plant instructions and care brief..."
-                            className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 resize-none leading-relaxed text-slate-700 font-semibold"
-                          />
-                        </div>
-
-                        <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingPlant(null);
-                              setIsAddingPlant(false);
-                            }}
-                            className="px-4.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-500 transition-colors cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleSavePlant}
-                            className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/10 transition-colors flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Save className="w-4 h-4" />
-                            <span>Save Plant</span>
-                          </button>
-                        </div>
-                      </motion.div>
-                    )}
-
-                    {/* Plants Listing */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {db.nursery.plants.map((plant) => (
-                        <div
-                          key={plant.id}
-                          className="bg-white border border-slate-200/50 p-4 rounded-xl shadow-sm flex gap-4 hover:border-emerald-300 transition-all duration-300 relative group/plant"
-                        >
-                          <div className="w-20 h-20 border border-slate-100 rounded-xl overflow-hidden bg-slate-50 shrink-0 relative">
-                            <img src={plant.imageSrc} alt={plant.name} className="w-full h-full object-cover" />
-                          </div>
-
-                          <div className="flex flex-col justify-between flex-grow min-w-0">
-                            <div>
-                              <h4 className="text-xs font-black text-navy-900 truncate leading-snug">{plant.name}</h4>
-                              <p className="text-[10px] text-slate-400 leading-normal line-clamp-2 mt-0.5">{plant.description}</p>
-                            </div>
-                            <div className="flex justify-between items-center mt-2">
-                              <span className="text-xs font-extrabold text-emerald-600">₹{plant.price}</span>
-                              <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
-                                plant.quantity > 0 ? "bg-emerald-50 text-emerald-700 border border-emerald-100" : "bg-rose-50 text-rose-700 border border-rose-100"
-                              }`}>
-                                {plant.quantity > 0 ? `${plant.quantity} in stock` : "Out of stock"}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Edit / Delete Buttons Overlay */}
-                          <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover/plant:opacity-100 transition-opacity">
-                            <button
-                              onClick={() => {
-                                setIsAddingPlant(false);
-                                setEditingPlant(plant);
-                              }}
-                              className="p-1.5 rounded-lg bg-white border border-slate-200/60 text-slate-400 hover:text-sky-600 shadow-sm transition-colors"
-                              title="Edit Plant"
-                            >
-                              <Edit className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleDeletePlant(plant.id)}
-                              className="p-1.5 rounded-lg bg-white border border-slate-200/60 text-slate-400 hover:text-rose-600 shadow-sm transition-colors"
-                              title="Delete Plant"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeTab === "cafeteria" && db && db.cafeteria && (
-              <div className="flex flex-col gap-6">
-                {/* Header */}
-                <div className="flex justify-between items-center bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm">
-                  <div className="flex flex-col gap-0.5">
-                    <h2 className="text-lg font-black text-navy-900 leading-none">Cafeteria Menu Management</h2>
-                    <p className="text-xs text-slate-500">Edit Cafeteria physical details, location info, and configure breakfast / lunch thalis.</p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setIsAddingCafeItem(true);
-                      setEditingCafeItem({
-                        id: "",
-                        name: "",
-                        category: "Drinks",
-                        description: "",
-                        price: 0,
-                        imageSrc: "/images/coffee.png",
-                        quantity: 50
-                      });
-                    }}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/15 transition-all cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Add Menu Item</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  {/* Left Column: Cafeteria configuration coordinates */}
-                  <div className="lg:col-span-4 bg-white border border-slate-200/50 p-6 rounded-xl shadow-sm flex flex-col gap-5">
-                    <h3 className="text-xs font-black uppercase text-sky-600 tracking-wider flex items-center gap-1.5">
-                      <Settings className="w-4.5 h-4.5" />
-                      <span>Cafeteria Settings</span>
-                    </h3>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Description</label>
-                      <textarea
-                        value={db.cafeteria.description}
-                        onChange={(e) => {
-                          const updatedCafe = { ...db.cafeteria!, description: e.target.value };
-                          setDb({ ...db, cafeteria: updatedCafe });
-                        }}
-                        rows={4}
-                        className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 resize-none leading-relaxed text-slate-700 font-semibold"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Location</label>
-                      <input
-                        type="text"
-                        value={db.cafeteria.location}
-                        onChange={(e) => {
-                          const updatedCafe = { ...db.cafeteria!, location: e.target.value };
-                          setDb({ ...db, cafeteria: updatedCafe });
-                        }}
-                        className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 text-slate-700 font-semibold"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Timings</label>
-                      <input
-                        type="text"
-                        value={db.cafeteria.timing}
-                        onChange={(e) => {
-                          const updatedCafe = { ...db.cafeteria!, timing: e.target.value };
-                          setDb({ ...db, cafeteria: updatedCafe });
-                        }}
-                        className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 text-slate-700 font-semibold"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Contact Phone</label>
-                      <input
-                        type="text"
-                        value={db.cafeteria.contact}
-                        onChange={(e) => {
-                          const updatedCafe = { ...db.cafeteria!, contact: e.target.value };
-                          setDb({ ...db, cafeteria: updatedCafe });
-                        }}
-                        className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 text-slate-700 font-semibold"
-                      />
-                    </div>
-
-                    <button
-                      onClick={handleSaveCafeteriaDetails}
-                      className="w-full flex items-center justify-center gap-1.5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-all shadow-sm cursor-pointer"
-                    >
-                      <Save className="w-4 h-4" />
-                      <span>Publish Details</span>
-                    </button>
-                  </div>
-
-                  {/* Right Column: Menu Grid Catalog */}
-                  <div className="lg:col-span-8 flex flex-col gap-6">
-                    {/* Cafe Item Editor Form */}
-                    {editingCafeItem && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 15 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="bg-white border border-sky-300 p-6 rounded-xl shadow-md flex flex-col gap-5"
-                      >
-                        <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-sky-600 flex items-center gap-1.5">
-                            {isAddingCafeItem ? <Plus className="w-4 h-4" /> : <Edit className="w-4 h-4" />}
-                            <span>{isAddingCafeItem ? "Add Menu Item" : "Edit Menu Item Details"}</span>
-                          </h3>
-                          <button
-                            onClick={() => {
-                              setEditingCafeItem(null);
-                              setIsAddingCafeItem(false);
-                            }}
-                            className="text-slate-400 hover:text-slate-600"
-                          >
-                            <X className="w-5 h-5" />
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Item Name</label>
-                            <input
-                              type="text"
-                              value={editingCafeItem.name}
-                              onChange={(e) => setEditingCafeItem({ ...editingCafeItem, name: e.target.value })}
-                              placeholder="e.g. Masala Dosa"
-                              className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 font-semibold"
-                            />
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Category</label>
-                            <select
-                              value={editingCafeItem.category}
-                              onChange={(e) => setEditingCafeItem({ ...editingCafeItem, category: e.target.value as any })}
-                              className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 font-semibold text-slate-700"
-                            >
-                              <option value="Drinks">Drinks</option>
-                              <option value="Breakfast">Breakfast</option>
-                              <option value="Lunch">Lunch</option>
-                            </select>
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Price (₹)</label>
-                            <input
-                              type="number"
-                              value={editingCafeItem.price}
-                              onChange={(e) => setEditingCafeItem({ ...editingCafeItem, price: Number(e.target.value) })}
-                              className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 font-semibold"
-                            />
-                          </div>
-
-                          <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Daily Stock Quantity</label>
-                            <input
-                              type="number"
-                              value={editingCafeItem.quantity}
-                              onChange={(e) => setEditingCafeItem({ ...editingCafeItem, quantity: Number(e.target.value) })}
-                              className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 font-semibold"
-                            />
-                          </div>
-
-                          <div className="flex flex-col gap-1.5 md:col-span-2">
-                            <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Image Link URL</label>
-                            <div className="flex gap-2">
-                              <input
-                                type="text"
-                                value={editingCafeItem.imageSrc}
-                                onChange={(e) => setEditingCafeItem({ ...editingCafeItem, imageSrc: e.target.value })}
-                                className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs flex-grow focus:outline-none focus:border-sky-500 bg-slate-50/50 text-slate-700 font-semibold"
-                              />
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleImageUpload(e, "cafe")}
-                                className="hidden"
-                                id="cafe-image-upload"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => document.getElementById("cafe-image-upload")?.click()}
-                                className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5 shrink-0 transition-colors"
-                              >
-                                {uploadingImage ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                                <span>Upload</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-col gap-1.5">
-                          <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Description</label>
-                          <textarea
-                            value={editingCafeItem.description}
-                            onChange={(e) => setEditingCafeItem({ ...editingCafeItem, description: e.target.value })}
-                            rows={3}
-                            placeholder="Detailed taste ingredients brief..."
-                            className="px-4.5 py-3 border border-slate-200 rounded-xl text-xs w-full focus:outline-none focus:border-sky-500 bg-slate-50/50 resize-none leading-relaxed text-slate-700 font-semibold"
-                          />
-                        </div>
-
-                        <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingCafeItem(null);
-                              setIsAddingCafeItem(false);
-                            }}
-                            className="px-4.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-500 transition-colors cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleSaveCafeItem}
-                            className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/10 transition-colors flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Save className="w-4 h-4" />
-                            <span>Save Item</span>
-                          </button>
-                        </div>
-                      </motion.div>
-                    )}
-
-                    {/* Cafe Menu Listing */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {db.cafeteria.menu.map((item) => (
-                        <div
-                          key={item.id}
-                          className="bg-white border border-slate-200/50 p-4 rounded-xl shadow-sm flex gap-4 hover:border-amber-300 transition-all duration-300 relative group/cafe"
-                        >
-                          <div className="w-20 h-20 border border-slate-100 rounded-xl overflow-hidden bg-slate-50 shrink-0 relative">
-                            <img src={item.imageSrc} alt={item.name} className="w-full h-full object-cover" />
-                          </div>
-
-                          <div className="flex flex-col justify-between flex-grow min-w-0">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <h4 className="text-xs font-black text-navy-900 truncate leading-snug">{item.name}</h4>
-                                <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${
-                                  item.category === "Drinks" 
-                                    ? "bg-sky-50 text-sky-700 border border-sky-100" 
-                                    : item.category === "Breakfast"
-                                    ? "bg-amber-50 text-amber-700 border border-amber-100"
-                                    : "bg-rose-50 text-rose-700 border border-rose-100"
-                                }`}>
-                                  {item.category}
-                                </span>
-                              </div>
-                              <p className="text-[10px] text-slate-400 leading-normal line-clamp-2 mt-1">{item.description}</p>
-                            </div>
-                            <div className="flex justify-between items-center mt-2">
-                              <span className="text-xs font-extrabold text-amber-600">₹{item.price}</span>
-                              <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
-                                item.quantity > 0 ? "bg-emerald-50 text-emerald-700 border border-emerald-100" : "bg-rose-50 text-rose-700 border border-rose-100"
-                              }`}>
-                                {item.quantity > 0 ? `${item.quantity} in stock` : "Out of stock"}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Edit / Delete Buttons Overlay */}
-                          <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover/cafe:opacity-100 transition-opacity">
-                            <button
-                              onClick={() => {
-                                setIsAddingCafeItem(false);
-                                setEditingCafeItem(item);
-                              }}
-                              className="p-1.5 rounded-lg bg-white border border-slate-200/60 text-slate-400 hover:text-sky-600 shadow-sm transition-colors"
-                              title="Edit Menu Item"
-                            >
-                              <Edit className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteCafeItem(item.id)}
-                              className="p-1.5 rounded-lg bg-white border border-slate-200/60 text-slate-400 hover:text-rose-600 shadow-sm transition-colors"
-                              title="Delete Menu Item"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
                 </div>
               </div>
             )}
