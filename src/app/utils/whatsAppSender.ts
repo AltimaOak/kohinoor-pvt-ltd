@@ -1,10 +1,21 @@
-import { Order } from "../actions";
-
 export interface WhatsAppSendResult {
   success: boolean;
   messageId?: string;
   error?: string;
   simulated?: boolean;
+}
+
+interface ReceiptWhatsAppData {
+  id?: string;
+  receiptNumber?: string;
+  orderId?: string;
+  serviceType?: string;
+  customerName?: string;
+  paymentStatus?: string;
+  amount?: number;
+  totalAmountPaid?: number;
+  pdfUrl?: string;
+  items?: Array<{ name: string; quantity: number; price: number }>;
 }
 
 /**
@@ -140,4 +151,35 @@ export async function sendWhatsAppMessage(
   messageText: string
 ): Promise<WhatsAppSendResult> {
   return sendWhatsAppViaGateway(phone, messageText);
+}
+
+export async function sendWhatsAppReceipt(
+  receipt: ReceiptWhatsAppData,
+  phone: string
+): Promise<WhatsAppSendResult> {
+  const receiptNumber = receipt.receiptNumber || receipt.id || "N/A";
+  const items = receipt.items?.map(
+    item => `- ${item.name} x ${item.quantity} (₹${item.price * item.quantity})`
+  );
+  const baseUrl =
+    process.env.NEXT_PUBLIC_BASE_URL ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined);
+  const pdfUrl = receipt.pdfUrl
+    ? /^https?:\/\//i.test(receipt.pdfUrl)
+      ? receipt.pdfUrl
+      : baseUrl
+        ? new URL(receipt.pdfUrl, baseUrl).toString()
+        : undefined
+    : undefined;
+
+  const message = `Kohinoor payment receipt
+Receipt Number: ${receiptNumber}
+Order ID: ${receipt.orderId || "N/A"}
+Service: ${receipt.serviceType || "N/A"}
+Amount Paid: ₹${receipt.amount ?? receipt.totalAmountPaid ?? 0}
+Payment Status: ${receipt.paymentStatus || "completed"}${
+    items?.length ? `\n\nItems:\n${items.join("\n")}` : ""
+  }${pdfUrl ? `\n\nDownload your receipt: ${pdfUrl}` : ""}`;
+
+  return sendWhatsAppViaGateway(phone, message);
 }

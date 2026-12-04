@@ -1,10 +1,27 @@
 import nodemailer from "nodemailer";
-import { Order } from "../actions";
 
 export interface EmailSendResult {
   success: boolean;
   error?: string;
   previewUrl?: string; // Preview URL for Ethereal test accounts
+}
+
+interface ReceiptEmailData {
+  id?: string;
+  receiptNumber?: string;
+  orderId?: string;
+  serviceType?: string;
+  customerName?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  createdAt?: string;
+  date?: string;
+  paymentStatus?: string;
+  paymentMethod?: string;
+  transactionId?: string;
+  amount?: number;
+  totalAmountPaid?: number;
+  items?: Array<{ name: string; quantity: number; price: number }>;
 }
 
 /**
@@ -51,6 +68,7 @@ async function getTransporter(): Promise<nodemailer.Transporter> {
 export async function sendSellerOrderNotification(
   order: {
     id: string;
+    receiptId?: string;
     plantName: string;
     quantity: number;
     totalPrice: number;
@@ -111,6 +129,60 @@ Kohinoor Facilities Automation System`
     return {
       success: false,
       error: error.message || "Failed to send order notification email to seller via SMTP"
+    };
+  }
+}
+
+export async function sendReceiptEmail(
+  receipt: ReceiptEmailData,
+  pdfBuffer: Buffer,
+  recipientEmail: string
+): Promise<EmailSendResult> {
+  try {
+    const transporter = await getTransporter();
+    const receiptNumber = receipt.receiptNumber || receipt.id || "N/A";
+    const items = receipt.items?.map(
+      item => `- ${item.name} x ${item.quantity} (₹${item.price * item.quantity})`
+    );
+    const fromAddress = process.env.SMTP_FROM || "Kohinoor Facilities <orders@kohinoorfacilities.com>";
+    const info = await transporter.sendMail({
+      from: fromAddress,
+      to: recipientEmail,
+      subject: `Kohinoor payment receipt #${receiptNumber}`,
+      text: `Dear ${receipt.customerName || "Customer"},
+
+Thank you for your payment. Your receipt is attached.
+
+Receipt Number: ${receiptNumber}
+Order ID: ${receipt.orderId || "N/A"}
+Service: ${receipt.serviceType || "N/A"}
+Amount Paid: ₹${receipt.amount ?? receipt.totalAmountPaid ?? 0}
+Payment Status: ${receipt.paymentStatus || "completed"}
+${items?.length ? `\nItems:\n${items.join("\n")}` : ""}
+
+Regards,
+Kohinoor Facilities`,
+      attachments: [
+        {
+          filename: `Kohinoor_Receipt_${receiptNumber}.pdf`,
+          content: pdfBuffer,
+          contentType: "application/pdf",
+        },
+      ],
+    });
+
+    const previewUrl = nodemailer.getTestMessageUrl(info) || undefined;
+    if (previewUrl) {
+      console.log(`[EMAIL SANDBOX PREVIEW URL] Receipt email: ${previewUrl}`);
+    }
+
+    return { success: true, previewUrl };
+  } catch (err) {
+    const error = err as Error;
+    console.error(`[EMAIL ERROR] Failed to send receipt to ${recipientEmail}:`, error);
+    return {
+      success: false,
+      error: error.message || "Failed to send receipt email via SMTP",
     };
   }
 }

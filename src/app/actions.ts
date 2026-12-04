@@ -167,6 +167,7 @@ export interface PlantOrder {
   officeUnit?: string;
   status: "pending" | "completed";
   createdAt: string;
+  receiptId?: string;
 }
 
 export interface NurserySchema {
@@ -202,6 +203,7 @@ export interface CafeOrder {
   userPhone: string;
   status: "pending" | "completed";
   createdAt: string;
+  receiptId?: string;
 }
 
 export interface CafeteriaSchema {
@@ -235,6 +237,45 @@ export interface Order {
   orderStatus?: "placed" | "preparing" | "ready" | "completed";
 }
 
+export interface Receipt {
+  id: string;
+  orderId: string;
+  serviceType: "Nursery" | "Cafeteria";
+  date: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  items: OrderItem[];
+  totalAmountPaid: number;
+  paymentStatus: string;
+  paymentMethod: string;
+  emailSentStatus?: "pending" | "sent" | "failed";
+  emailDeliveryLogs?: Array<{
+    timestamp: string;
+    status: "success" | "failure";
+    error?: string;
+  }>;
+  emailSentTimestamp?: string;
+  whatsAppSentStatus?: "pending" | "sent" | "failed";
+  whatsAppDeliveryLogs?: Array<{
+    timestamp: string;
+    status: "success" | "failure";
+    error?: string;
+    messageId?: string;
+  }>;
+  whatsAppSentTimestamp?: string;
+  whatsAppMessageId?: string;
+  pdfUrl?: string;
+}
+
+export interface ReceiptLog {
+  receiptId: string;
+  orderId: string;
+  emailStatus: "pending" | "sent" | "failed";
+  emailSentAt: string | null;
+  resendCount: number;
+}
+
 export interface HealthCheckupCard {
   societyName: string;
   availabilityText: string;
@@ -256,6 +297,8 @@ export interface DatabaseSchema {
   nursery?: NurserySchema;
   cafeteria?: CafeteriaSchema;
   orders?: Order[];
+  receipts?: Receipt[];
+  receiptLogs?: ReceiptLog[];
   healthCheckupCard?: HealthCheckupCard;
 }
 
