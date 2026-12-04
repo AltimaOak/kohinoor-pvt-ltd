@@ -36,7 +36,7 @@ export default function Footer() {
             <Link href="/" className="flex items-center gap-3">
               <div className="relative h-10 w-10 overflow-hidden rounded border border-slate-800 bg-white flex items-center justify-center">
                 <img
-                  src="/images/logo.png"
+                  src="/images/logo.jpeg"
                   alt="Kohinoor City Logo"
                   className="h-full w-full object-contain p-0.5"
                 />

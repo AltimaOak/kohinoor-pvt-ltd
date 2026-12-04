@@ -739,7 +739,7 @@ export default function AdminPage() {
           {/* Logo Icon */}
           <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 shadow-md bg-white flex items-center justify-center">
             <img
-              src="/images/logo.png"
+              src="/images/logo.jpeg"
               alt="Kohinoor Logo"
               className="h-full w-full object-contain p-1.5"
             />
@@ -853,7 +853,7 @@ export default function AdminPage() {
             {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
           </button>
           <div className="flex w-7 h-7 md:w-8 md:h-8 rounded bg-white items-center justify-center p-1 shrink-0">
-            <img src="/images/logo.png" alt="Kohinoor Logo" className="h-full w-full object-contain" />
+            <img src="/images/logo.jpeg" alt="Kohinoor Logo" className="h-full w-full object-contain" />
           </div>
           <span className="text-[14px] md:text-[15px] font-semibold tracking-tight truncate max-w-[150px] md:max-w-none">
             Kohinoor Towers
@@ -929,7 +929,7 @@ export default function AdminPage() {
           <div className="flex flex-col p-4 gap-1">
             <div className="md:hidden flex items-center gap-3 mb-6 px-2">
               <div className="w-8 h-8 rounded border border-slate-200 bg-white flex items-center justify-center p-1 shrink-0">
-                <img src="/images/logo.png" alt="Kohinoor Logo" className="h-full w-full object-contain" />
+                <img src="/images/logo.jpeg" alt="Kohinoor Logo" className="h-full w-full object-contain" />
               </div>
               <span className="text-[14px] font-bold text-navy-900 tracking-tight">
                 Kohinoor Towers

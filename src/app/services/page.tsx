@@ -781,7 +781,7 @@ export default function ServicesPage() {
               <div className="flex gap-4 sm:gap-5 items-start select-none pr-6">
                 {/* Logo Box */}
                 <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border border-slate-100 bg-white flex items-center justify-center p-2.5 shadow-xs shrink-0">
-                  <img src="/images/logo.png" alt="KC Logo" className="object-contain w-full h-full" />
+                  <img src="/images/logo.jpeg" alt="KC Logo" className="object-contain w-full h-full" />
                 </div>
 
                 {/* Badge & Title Details */}

@@ -60,7 +60,7 @@ export default function Navbar() {
           <Link href="/" className="flex items-center gap-3 group focus:outline-none">
             <div className="relative h-11 w-11 overflow-hidden rounded-lg border border-slate-200/80 bg-white flex items-center justify-center transition-colors duration-300 group-hover:border-sky-500">
               <Image
-                src="/images/logo.png"
+                src="/images/logo.jpeg"
                 alt="Kohinoor City Logo"
                 width={44}
                 height={44}
