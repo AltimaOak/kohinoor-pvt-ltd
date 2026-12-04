@@ -24,29 +24,43 @@ function getAdminConfig() {
   return { projectId, databaseURL, clientEmail, privateKey };
 }
 
+function getAdminApp() {
+  const config = getAdminConfig();
+  if (!config) return null;
+
+  return getApps().find((existingApp) => existingApp.name === ADMIN_APP_NAME) ||
+    initializeApp({
+      credential: cert({
+        projectId: config.projectId,
+        clientEmail: config.clientEmail,
+        privateKey: config.privateKey,
+      }),
+      databaseURL: config.databaseURL,
+    }, ADMIN_APP_NAME);
+}
+
 export function isFirebaseAdminConfigured(): boolean {
   return getAdminConfig() !== null;
 }
 
+export async function readFromFirebaseAdminDb<T>(dbPath: string): Promise<T | null> {
+  const app = getAdminApp();
+  if (!app) return null;
+
+  const cleanPath = dbPath.replace(/^\/+|\/+$/g, "");
+  const snapshot = await getDatabase(app).ref(cleanPath).get();
+  return snapshot.exists() ? snapshot.val() as T : null;
+}
+
 export async function writeToFirebaseAdminDb<T>(dbPath: string, data: T): Promise<boolean> {
   try {
-    const config = getAdminConfig();
-    if (!config) {
+    const app = getAdminApp();
+    if (!app) {
       console.error(
         "[FIREBASE ADMIN CONFIG MISSING]: Set FIREBASE_ADMIN_CLIENT_EMAIL and FIREBASE_ADMIN_PRIVATE_KEY."
       );
       return false;
     }
-
-    const app = getApps().find((existingApp) => existingApp.name === ADMIN_APP_NAME) ||
-      initializeApp({
-        credential: cert({
-          projectId: config.projectId,
-          clientEmail: config.clientEmail,
-          privateKey: config.privateKey,
-        }),
-        databaseURL: config.databaseURL,
-      }, ADMIN_APP_NAME);
 
     const cleanPath = dbPath.replace(/^\/+|\/+$/g, "");
     await getDatabase(app).ref(cleanPath).set(data);

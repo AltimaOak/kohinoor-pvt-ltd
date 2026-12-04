@@ -41,7 +41,7 @@ import {
 } from "lucide-react";
 import * as LucideIcons from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getDb, ServiceItem, DoctorItem, buyPlantAction, NurserySchema, PlantItem, CafeteriaSchema, HealthCheckupCard } from "@/app/actions";
+import { getPublicDb, ServiceItem, DoctorItem, buyPlantAction, NurserySchema, PlantItem, CafeteriaSchema, HealthCheckupCard } from "@/app/actions";
 import AppointmentModal from "@/components/AppointmentModal";
 import QRCode from "qrcode";
 
@@ -150,7 +150,7 @@ export default function ServicesPage() {
   };
 
   // Plant Nursery States
-  const [nursery, setNursery] = useState<NurserySchema | null>(null);
+  const [nursery, setNursery] = useState<Omit<NurserySchema, "orders"> | null>(null);
   const [isNurseryModalOpen, setIsNurseryModalOpen] = useState(false);
   const [selectedPlant, setSelectedPlant] = useState<PlantItem | null>(null);
   const [isBuyModalOpen, setIsBuyModalOpen] = useState(false);
@@ -168,7 +168,7 @@ export default function ServicesPage() {
   const [purchaseOrderId, setPurchaseOrderId] = useState("");
 
   // Cafeteria States
-  const [cafeteria, setCafeteria] = useState<CafeteriaSchema | null>(null);
+  const [cafeteria, setCafeteria] = useState<Omit<CafeteriaSchema, "orders"> | null>(null);
 
   // Payment simulation state
   const [isPaymentSimOpen, setIsPaymentSimOpen] = useState(false);
@@ -300,7 +300,7 @@ export default function ServicesPage() {
 
   async function loadData() {
     try {
-      const data = await getDb();
+      const data = await getPublicDb();
       setServices(data.services);
       setDoctors(data.doctors || []);
       setNursery(data.nursery || null);

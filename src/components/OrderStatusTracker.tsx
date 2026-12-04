@@ -1,15 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { 
-  ShoppingBag, 
-  Utensils, 
-  Store, 
-  CheckCircle2, 
-  Loader2, 
-  RefreshCw 
-} from "lucide-react";
-import { getOrderStatusAction, updateOrderStatusAction } from "@/app/actions";
+import { useState, useEffect } from "react";
+import { ShoppingBag, Utensils, Store, CheckCircle2 } from "lucide-react";
+import { getOrderStatusAction } from "@/app/actions";
 
 interface OrderStatusTrackerProps {
   receiptId: string;
@@ -25,7 +18,6 @@ export default function OrderStatusTracker({
   initialStatus = "placed"
 }: OrderStatusTrackerProps) {
   const [status, setStatus] = useState<StepStatus>(initialStatus);
-  const [loading, setLoading] = useState(false);
   const [pollingActive, setPollingActive] = useState(true);
 
   // Poll server for status changes
@@ -48,29 +40,6 @@ export default function OrderStatusTracker({
 
     return () => clearInterval(interval);
   }, [receiptId, pollingActive]);
-
-  // Handle manual status advancement for testing/simulation
-  const handleSimulateNextStage = async () => {
-    const sequence: StepStatus[] = ["placed", "preparing", "ready", "completed"];
-    const currentIndex = sequence.indexOf(status);
-    if (currentIndex === -1 || currentIndex === sequence.length - 1) return;
-
-    const nextStatus = sequence[currentIndex + 1];
-    setLoading(true);
-    try {
-      const res = await updateOrderStatusAction(receiptId, nextStatus);
-      if (res.success) {
-        setStatus(nextStatus);
-        if (nextStatus === "completed") {
-          setPollingActive(false);
-        }
-      }
-    } catch (err) {
-      console.error("Simulation failed:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const steps = [
     {
@@ -207,24 +176,6 @@ export default function OrderStatusTracker({
         })}
       </div>
 
-      {/* Simulator Tools (For testing transitions) */}
-      {status !== "completed" && (
-        <div className="mt-4 pt-4 border-t border-slate-200 flex flex-col items-center gap-2">
-          <span className="text-[8px] font-black text-slate-400 tracking-wider uppercase">Demo System Control</span>
-          <button
-            onClick={handleSimulateNextStage}
-            disabled={loading}
-            className="w-full py-2.5 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 hover:text-slate-900 font-bold text-xs uppercase tracking-wider transition-colors shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {loading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-500" />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
-            )}
-            <span>Advance Status (Next Stage)</span>
-          </button>
-        </div>
-      )}
     </div>
   );
 }

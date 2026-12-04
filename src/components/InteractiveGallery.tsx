@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Maximize2, X, Building } from "lucide-react";
-import { getDb, PhotoItem } from "@/app/actions";
+import { getPublicDb, PhotoItem } from "@/app/actions";
 
 export default function InteractiveGallery() {
   const [galleryItems, setGalleryItems] = useState<PhotoItem[]>([]);
@@ -12,7 +12,7 @@ export default function InteractiveGallery() {
   useEffect(() => {
     async function loadPhotos() {
       try {
-        const data = await getDb();
+        const data = await getPublicDb();
         setGalleryItems(data.photos);
       } catch (err) {
         console.error("Failed to load photos:", err);

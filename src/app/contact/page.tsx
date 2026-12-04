@@ -12,7 +12,7 @@ import {
   HeartPulse,
   ArrowUpRight
 } from "lucide-react";
-import { getDb, ContactsData } from "@/app/actions";
+import { getPublicDb, ContactsData } from "@/app/actions";
 import { cn } from "@/lib/utils";
 
 export default function ContactPage() {
@@ -22,7 +22,7 @@ export default function ContactPage() {
   useEffect(() => {
     async function loadContacts() {
       try {
-        const data = await getDb();
+        const data = await getPublicDb();
         setContacts(data.contacts);
       } catch (err) {
         console.error("Failed to load contacts:", err);

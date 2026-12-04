@@ -1,10 +1,10 @@
 import React from "react";
 import Link from "next/link";
 import { Mail, MapPin, Globe, Building2 } from "lucide-react";
-import { getDb } from "@/app/actions";
+import { getPublicDb } from "@/app/actions";
 
 export default async function Footer() {
-  const db = await getDb();
+  const db = await getPublicDb();
   const contacts = db.contacts;
   const managerEmails = Array.from(new Set(contacts.managers.map(m => m.email)));
   return (

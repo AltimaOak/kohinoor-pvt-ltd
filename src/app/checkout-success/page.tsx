@@ -1,4 +1,4 @@
-import { getDb } from "@/app/actions";
+import { getReceiptOrderAction } from "@/app/actions";
 import { notFound, redirect } from "next/navigation";
 import { Check, Home } from "lucide-react";
 import Link from "next/link";
@@ -19,8 +19,7 @@ export default async function CheckoutSuccessPage({
   }
 
   // 1. Fetch order details from database
-  const db = await getDb();
-  const order = db.orders?.find((o) => o.receiptNumber === receiptId);
+  const order = await getReceiptOrderAction(receiptId);
 
   if (!order) {
     notFound();

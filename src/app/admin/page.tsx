@@ -236,7 +236,10 @@ export default function AdminPage() {
           setCloudStatus(status);
         }
       } catch (err) {
-        showToast("error", "Failed to connect to the database");
+        showToast(
+          "error",
+          err instanceof Error ? err.message : "Failed to connect to the database"
+        );
       } finally {
         setLoading(false);
       }
@@ -277,7 +280,7 @@ export default function AdminPage() {
         setLoginError(res.error || "Incorrect password");
       }
     } catch (err) {
-      setLoginError("An unexpected error occurred. Please try again.");
+      setLoginError(err instanceof Error ? err.message : "An unexpected error occurred. Please try again.");
     } finally {
       setSubmittingLogin(false);
     }

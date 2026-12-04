@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Compass, ChevronLeft, ChevronRight, X, Star, Sparkles, Users } from "lucide-react";
 import * as LucideIcons from "lucide-react";
-import { getDb, EventItem } from "@/app/actions";
+import { getPublicDb, EventItem } from "@/app/actions";
 
 interface EventDetailModalProps {
   isOpen: boolean;
@@ -387,7 +387,7 @@ export default function EventsPage() {
   useEffect(() => {
     async function loadEvents() {
       try {
-        const data = await getDb();
+        const data = await getPublicDb();
         setEvents(data.events);
       } catch (err) {
         console.error("Failed to load events:", err);

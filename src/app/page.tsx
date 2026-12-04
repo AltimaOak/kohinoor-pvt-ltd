@@ -35,7 +35,7 @@ import {
   Leaf,
 } from "lucide-react";
 import InteractiveGallery from "@/components/InteractiveGallery";
-import { getDb, ContactsData } from "@/app/actions";
+import { getPublicDb, ContactsData } from "@/app/actions";
 
 const MassageChairIcon = ({ className }: { className?: string }) => {
   return (
@@ -99,7 +99,7 @@ export default function LandingPage() {
   useEffect(() => {
     async function loadContacts() {
       try {
-        const data = await getDb();
+        const data = await getPublicDb();
         setContacts(data.contacts);
       } catch (err) {
         console.error("Failed to load contacts:", err);

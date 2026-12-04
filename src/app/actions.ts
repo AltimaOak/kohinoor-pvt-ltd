@@ -15,6 +15,7 @@ import {
 } from "@/lib/firebase";
 import {
   isFirebaseAdminConfigured,
+  readFromFirebaseAdminDb,
   writeToFirebaseAdminDb,
 } from "@/lib/firebase-admin";
 
@@ -303,6 +304,14 @@ export interface DatabaseSchema {
   healthCheckupCard?: HealthCheckupCard;
 }
 
+export type PublicDatabaseSchema = Omit<
+  DatabaseSchema,
+  "bookings" | "orders" | "receipts" | "receiptLogs" | "nursery" | "cafeteria"
+> & {
+  nursery?: Omit<NurserySchema, "orders">;
+  cafeteria?: Omit<CafeteriaSchema, "orders">;
+};
+
 // Ensure database file exists
 async function ensureDbExists() {
   try {
@@ -435,11 +444,12 @@ async function ensureDbExists() {
 }
 
 // Helper: Save DB to Firebase and local/tmp cache
-export async function saveDb(data: DatabaseSchema, requireFirebasePersistence = false): Promise<boolean> {
+async function saveDb(data: DatabaseSchema, requireFirebasePersistence = false): Promise<boolean> {
   let firebaseWriteSucceeded = false;
   const firebaseConfigured = isFirebaseConfigured();
+  const adminConfigured = isFirebaseAdminConfigured();
 
-  if (requireFirebasePersistence) {
+  if (requireFirebasePersistence || adminConfigured) {
     firebaseWriteSucceeded = await writeToFirebaseAdminDb("database", data);
   } else if (firebaseConfigured) {
     try {
@@ -449,7 +459,7 @@ export async function saveDb(data: DatabaseSchema, requireFirebasePersistence = 
     }
   }
 
-  if (requireFirebasePersistence && !firebaseWriteSucceeded) {
+  if ((requireFirebasePersistence || adminConfigured || firebaseConfigured) && !firebaseWriteSucceeded) {
     return false;
   }
 
@@ -474,8 +484,21 @@ export async function saveDb(data: DatabaseSchema, requireFirebasePersistence = 
   }
 }
 
-// Get raw DB contents
-export async function getDb(): Promise<DatabaseSchema> {
+// Read the full database only from server-side actions and authenticated admin calls.
+async function readFullDatabase(): Promise<DatabaseSchema> {
+  if (isFirebaseAdminConfigured()) {
+    try {
+      const remoteDb = await readFromFirebaseAdminDb<DatabaseSchema>("database");
+      if (remoteDb && Array.isArray(remoteDb.events)) {
+        global.__kohinoorDbCache = remoteDb;
+        return remoteDb;
+      }
+    } catch (error) {
+      console.error("[FIREBASE ADMIN READ FAILED]:", error);
+      throw new Error("Failed to read the database from Firebase Admin.");
+    }
+  }
+
   // Read persistent storage first so separate serverless instances see current admin edits.
   if (isFirebaseConfigured()) {
     try {
@@ -486,6 +509,10 @@ export async function getDb(): Promise<DatabaseSchema> {
       }
     } catch (fbErr) {
       console.warn("[FIREBASE READ FAILED, FALLING BACK]:", fbErr);
+    }
+
+    if (!isFirebaseAdminConfigured()) {
+      throw new Error("Firebase Admin credentials are required because anonymous database reads are unavailable.");
     }
   }
 
@@ -648,14 +675,11 @@ export async function getDb(): Promise<DatabaseSchema> {
     }
 
     if (hasUpdates) {
-      await saveDb(db);
+      if (!(await saveDb(db))) {
+        console.error("[DATABASE MIGRATION FAILED]: Could not persist the updated schema.");
+      }
     } else {
       global.__kohinoorDbCache = db;
-      // Note: Firebase write is intentionally omitted here.
-      // Data is synced to Firebase only via saveDb() when admin
-      // actions explicitly modify the database. Unauthenticated
-      // auto-seed writes cause 401/PERMISSION_DENIED errors when
-      // Firebase rules require auth.
     }
 
     return db;
@@ -664,6 +688,44 @@ export async function getDb(): Promise<DatabaseSchema> {
     if (global.__kohinoorDbCache) return global.__kohinoorDbCache;
     throw new Error("Failed to read database");
   }
+}
+
+export async function getDb(): Promise<DatabaseSchema> {
+  if (!(await checkAuth())) {
+    throw new Error("Unauthorized access");
+  }
+
+  return readFullDatabase();
+}
+
+export async function getPublicDb(): Promise<PublicDatabaseSchema> {
+  const db = await readFullDatabase();
+  return {
+    events: db.events,
+    services: db.services,
+    photos: db.photos,
+    contacts: db.contacts,
+    doctors: db.doctors,
+    nursery: db.nursery
+      ? {
+          description: db.nursery.description,
+          location: db.nursery.location,
+          timing: db.nursery.timing,
+          contact: db.nursery.contact,
+          plants: db.nursery.plants,
+        }
+      : undefined,
+    cafeteria: db.cafeteria
+      ? {
+          description: db.cafeteria.description,
+          location: db.cafeteria.location,
+          timing: db.cafeteria.timing,
+          contact: db.cafeteria.contact,
+          menu: db.cafeteria.menu,
+        }
+      : undefined,
+    healthCheckupCard: db.healthCheckupCard,
+  };
 }
 
 // Check authentication status
@@ -721,7 +783,7 @@ export async function saveEventAction(event: EventItem): Promise<{
       return { success: false, error: "Event title and description are required." };
     }
 
-    const db = await getDb();
+    const db = await readFullDatabase();
     const isNewEvent = !event.id;
     const savedEvent = {
       ...event,
@@ -874,7 +936,7 @@ export async function uploadPhotoAction(formData: FormData): Promise<{ success: 
 // Appointment Booking server action
 export async function bookAppointmentAction(booking: Omit<BookingItem, "id" | "createdAt">): Promise<{ success: boolean; error?: string }> {
   try {
-    const db = await getDb();
+    const db = await readFullDatabase();
     const newBooking: BookingItem = {
       ...booking,
       id: `bk-${Date.now()}`,
@@ -885,7 +947,9 @@ export async function bookAppointmentAction(booking: Omit<BookingItem, "id" | "c
     }
     db.bookings.push(newBooking);
     
-    await saveDb(db);
+    if (!(await saveDb(db))) {
+      return { success: false, error: "Could not save the appointment to Firebase." };
+    }
     
     const doctor = db.doctors?.find(d => d.id === booking.doctorId);
     const doctorEmail = doctor ? doctor.email : "clinic@kohinoorcommercial2.in";
@@ -911,7 +975,7 @@ export async function bookAppointmentAction(booking: Omit<BookingItem, "id" | "c
 // Plant purchase server action
 export async function buyPlantAction(order: Omit<PlantOrder, "id" | "createdAt" | "status">): Promise<{ success: boolean; orderId?: string; receiptId?: string; whatsAppSentStatus?: string; emailSentStatus?: string; pdfUrl?: string; error?: string }> {
   try {
-    const db = await getDb();
+    const db = await readFullDatabase();
     if (!db.nursery) {
       return { success: false, error: "Nursery module is not initialized." };
     }
@@ -1049,7 +1113,9 @@ export async function buyPlantAction(order: Omit<PlantOrder, "id" | "createdAt" 
     db.receipts.push(newReceipt);
 
     // Save database
-    await saveDb(db);
+    if (!(await saveDb(db))) {
+      return { success: false, error: "Could not save the plant order to Firebase." };
+    }
 
     // Trigger WhatsApp notification to the Seller (Nursery Contact)
     try {
@@ -1128,7 +1194,7 @@ _Kohinoor Facilities Automation_`;
 // Cafeteria purchase server action
 export async function buyCafeteriaAction(order: Omit<CafeOrder, "id" | "createdAt" | "status">): Promise<{ success: boolean; orderId?: string; receiptId?: string; whatsAppSentStatus?: string; emailSentStatus?: string; pdfUrl?: string; error?: string }> {
   try {
-    const db = await getDb();
+    const db = await readFullDatabase();
     if (!db.cafeteria) {
       return { success: false, error: "Cafeteria module is not initialized." };
     }
@@ -1261,7 +1327,9 @@ export async function buyCafeteriaAction(order: Omit<CafeOrder, "id" | "createdA
     db.receipts.push(newReceipt);
 
     // Save database
-    await saveDb(db);
+    if (!(await saveDb(db))) {
+      return { success: false, error: "Could not save the cafeteria order to Firebase." };
+    }
 
     // Asynchronously trigger background retry worker for any failed receipts
     Promise.resolve().then(() => retryFailedWhatsAppSends());
@@ -1298,9 +1366,9 @@ export async function resendReceiptAction(receiptId: string): Promise<{ success:
 /**
  * Background worker to automatically retry failed or pending Email receipt sends.
  */
-export async function retryFailedWhatsAppSends(): Promise<void> {
+async function retryFailedWhatsAppSends(): Promise<void> {
   try {
-    const db = await getDb();
+    const db = await readFullDatabase();
     if (!db.orders || !db.receiptLogs) return;
 
     let updatedAny = false;
@@ -1347,7 +1415,9 @@ export async function retryFailedWhatsAppSends(): Promise<void> {
     }
 
     if (updatedAny) {
-      await saveDb(db);
+      if (!(await saveDb(db))) {
+        console.error("[AUTO-RETRY WORKER] Failed to save updated receipt delivery logs.");
+      }
     }
   } catch (err) {
     console.error(`[AUTO-RETRY WORKER ERROR] Unexpected error in retry background job:`, err);
@@ -1359,7 +1429,11 @@ export async function retryFailedWhatsAppSends(): Promise<void> {
  */
 export async function resendEmailReceiptAction(receiptNumber: string): Promise<{ success: boolean; error?: string }> {
   try {
-    const db = await getDb();
+    if (!(await checkAuth())) {
+      return { success: false, error: "Unauthorized access" };
+    }
+
+    const db = await readFullDatabase();
     if (!db.orders) db.orders = [];
     if (!db.receiptLogs) db.receiptLogs = [];
 
@@ -1411,7 +1485,9 @@ export async function resendEmailReceiptAction(receiptNumber: string): Promise<{
     }
 
     // Save database
-    await saveDb(db);
+    if (!(await saveDb(db, true))) {
+      return { success: false, error: "Could not save the receipt delivery status to Firebase." };
+    }
 
     if (!emailRes.success) {
       return { success: false, error: emailRes.error || "Failed to deliver email." };
@@ -1429,7 +1505,11 @@ export async function resendEmailReceiptAction(receiptNumber: string): Promise<{
  */
 export async function resendWhatsAppReceiptAction(receiptNumber: string): Promise<{ success: boolean; error?: string }> {
   try {
-    const db = await getDb();
+    if (!(await checkAuth())) {
+      return { success: false, error: "Unauthorized access" };
+    }
+
+    const db = await readFullDatabase();
     if (!db.orders) db.orders = [];
 
     const order = db.orders.find(o => o.receiptNumber === receiptNumber);
@@ -1462,7 +1542,9 @@ export async function resendWhatsAppReceiptAction(receiptNumber: string): Promis
     }
 
     // Save database
-    await saveDb(db);
+    if (!(await saveDb(db, true))) {
+      return { success: false, error: "Could not save the receipt delivery status to Firebase." };
+    }
 
     if (!waRes.success) {
       return { success: false, error: waRes.error || "Failed to deliver WhatsApp message." };
@@ -1475,8 +1557,8 @@ export async function resendWhatsAppReceiptAction(receiptNumber: string): Promis
   }
 }
 
-export async function generateUniqueReceiptNumber(serviceType: "Nursery" | "Cafeteria"): Promise<string> {
-  const db = await getDb();
+async function generateUniqueReceiptNumber(serviceType: "Nursery" | "Cafeteria"): Promise<string> {
+  const db = await readFullDatabase();
   const today = new Date();
   
   // Format current date as YYYYMMDD in Indian timezone
@@ -1542,7 +1624,7 @@ export async function verifyRazorpayPaymentAction({
     }
     if (!verified) return { success: false, error: "Payment verification failed. Invalid signature." };
 
-    const db = await getDb();
+    const db = await readFullDatabase();
     if (checkoutData.serviceType === "Nursery") {
       if (!db.nursery) return { success: false, error: "Nursery service unavailable." };
       for (const item of checkoutData.items) {
@@ -1619,7 +1701,9 @@ export async function verifyRazorpayPaymentAction({
     db.receipts.push(legacyReceipt);
 
     // Write database
-    await saveDb(db);
+    if (!(await saveDb(db))) {
+      return { success: false, error: "Could not save the verified order to Firebase." };
+    }
 
     // 7. Dynamic PDF & Email Delivery
     try {
@@ -1627,7 +1711,7 @@ export async function verifyRazorpayPaymentAction({
       const emailRes = await sendReceiptEmail(newOrder, pdfBuffer, checkoutData.customerEmail);
 
       // Re-read db to update email log safely
-      const latestDb = await getDb();
+      const latestDb = await readFullDatabase();
       const logToUpdate = latestDb.receiptLogs?.find(l => l.receiptId === receiptNumber);
       if (logToUpdate) {
         logToUpdate.emailStatus = emailRes.success ? "sent" : "failed";
@@ -1642,7 +1726,9 @@ export async function verifyRazorpayPaymentAction({
           legacyToUpdate.emailSentTimestamp = logToUpdate.emailSentAt || undefined;
         }
 
-        await saveDb(latestDb);
+        if (!(await saveDb(latestDb))) {
+          console.error("[RECEIPT DELIVERY UPDATE FAILED]: Could not save email delivery status.");
+        }
       }
     } catch (deliveryErr) {
       console.error("[DELIVERY ERROR] Failed to send receipt email after payment success:", deliveryErr);
@@ -1651,7 +1737,7 @@ export async function verifyRazorpayPaymentAction({
     // 7.5. Dynamic WhatsApp Delivery
     try {
       const waRes = await sendWhatsAppReceipt(newOrder, checkoutData.customerPhone);
-      const latestDb = await getDb();
+      const latestDb = await readFullDatabase();
       const legacyToUpdate = latestDb.receipts?.find(r => r.id === receiptNumber);
       if (legacyToUpdate) {
         legacyToUpdate.whatsAppSentStatus = waRes.success ? "sent" : "failed";
@@ -1666,7 +1752,9 @@ export async function verifyRazorpayPaymentAction({
           messageId: waRes.messageId
         });
         legacyToUpdate.whatsAppMessageId = waRes.messageId;
-        await saveDb(latestDb);
+        if (!(await saveDb(latestDb))) {
+          console.error("[RECEIPT DELIVERY UPDATE FAILED]: Could not save WhatsApp delivery status.");
+        }
       }
     } catch (waErr) {
       console.error("[DELIVERY ERROR] Failed to send receipt WhatsApp after payment success:", waErr);
@@ -1675,7 +1763,7 @@ export async function verifyRazorpayPaymentAction({
     // 7.6. WhatsApp Notification to Seller (if Nursery order)
     if (checkoutData.serviceType === "Nursery") {
       try {
-        const latestDb = await getDb();
+        const latestDb = await readFullDatabase();
         const sellerPhone = latestDb.nursery?.contact || "+91 9372025677";
         
         // Build items list text
@@ -1732,12 +1820,36 @@ _Kohinoor Facilities Automation_`;
   }
 }
 
+async function getAuthorizedReceiptOrder(receiptNumber: string): Promise<Order | null> {
+  const db = await readFullDatabase();
+  const order = db.orders?.find((currentOrder) => currentOrder.receiptNumber === receiptNumber);
+  if (!order) return null;
+
+  const cookieStore = await cookies();
+  const receiptToken = cookieStore.get(`receipt_token_${receiptNumber}`)?.value;
+  return receiptToken === `authorized_access_${order.transactionId}` ? order : null;
+}
+
+export async function getReceiptOrderAction(
+  receiptNumber: string
+): Promise<Pick<Order, "receiptNumber" | "orderId" | "amount" | "serviceType" | "orderStatus"> | null> {
+  const order = await getAuthorizedReceiptOrder(receiptNumber);
+  if (!order) return null;
+
+  return {
+    receiptNumber: order.receiptNumber,
+    orderId: order.orderId,
+    amount: order.amount,
+    serviceType: order.serviceType,
+    orderStatus: order.orderStatus,
+  };
+}
+
 export async function getOrderStatusAction(receiptNumber: string): Promise<{ success: boolean; status?: "placed" | "preparing" | "ready" | "completed"; error?: string }> {
   try {
-    const db = await getDb();
-    const order = db.orders?.find(o => o.receiptNumber === receiptNumber);
+    const order = await getAuthorizedReceiptOrder(receiptNumber);
     if (!order) {
-      return { success: false, error: "Order not found" };
+      return { success: false, error: "Order not found or access denied." };
     }
     return { success: true, status: order.orderStatus || "placed" };
   } catch (err: any) {
@@ -1751,7 +1863,14 @@ export async function updateOrderStatusAction(
   status: "placed" | "preparing" | "ready" | "completed"
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const db = await getDb();
+    if (!(await checkAuth())) {
+      return { success: false, error: "Unauthorized access" };
+    }
+    if (!isFirebaseAdminConfigured()) {
+      return { success: false, error: "Firebase Admin credentials are required to update order status." };
+    }
+
+    const db = await readFullDatabase();
     
     // 1. Update in db.orders
     const order = db.orders?.find(o => o.receiptNumber === receiptNumber);
@@ -1774,7 +1893,11 @@ export async function updateOrderStatusAction(
     }
 
     // 3. Save database
-    await saveDb(db);
+    const saved = await saveDb(db, true);
+    if (!saved) {
+      return { success: false, error: "Firebase Admin could not persist the order status." };
+    }
+    revalidatePath("/", "layout");
 
     // Simulate sending status update message to managers and customer
     console.log(`\n========================================`);
