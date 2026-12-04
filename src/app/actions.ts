@@ -475,12 +475,7 @@ export async function saveDb(data: DatabaseSchema, requireFirebasePersistence = 
 
 // Get raw DB contents
 export async function getDb(): Promise<DatabaseSchema> {
-  // 1. Check In-Memory Cache first (fastest, no network I/O)
-  if (global.__kohinoorDbCache && global.__kohinoorDbCache.events) {
-    return global.__kohinoorDbCache;
-  }
-
-  // 2. Check Firebase Realtime Database if configured (only when cache is cold)
+  // Read persistent storage first so separate serverless instances see current admin edits.
   if (isFirebaseConfigured()) {
     try {
       const remoteDb = await readFromFirebaseDb<DatabaseSchema>("database");
@@ -491,6 +486,11 @@ export async function getDb(): Promise<DatabaseSchema> {
     } catch (fbErr) {
       console.warn("[FIREBASE READ FAILED, FALLING BACK]:", fbErr);
     }
+  }
+
+  // Use process memory only when Firebase is unavailable or has no database yet.
+  if (global.__kohinoorDbCache && global.__kohinoorDbCache.events) {
+    return global.__kohinoorDbCache;
   }
 
   // 3. Check /tmp cache
