@@ -3,6 +3,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { createHash } from "node:crypto";
+import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { generateReceiptPdfBuffer } from "./utils/receiptGenerator";
 import { sendReceiptEmail, sendSellerOrderNotification } from "./utils/emailSender";
@@ -693,6 +694,7 @@ export async function updateDb(data: DatabaseSchema): Promise<{ success: boolean
         error: "Firebase Admin could not persist the admin changes. Check the service account and database URL.",
       };
     }
+    revalidatePath("/", "layout");
     return { success: true };
   } catch (error) {
     console.error("Error writing database:", error);
@@ -746,6 +748,7 @@ export async function saveEventAction(event: EventItem): Promise<{
       };
     }
 
+    revalidatePath("/", "layout");
     return { success: true, event: savedEvent };
   } catch (error) {
     console.error("Error saving event:", error);
