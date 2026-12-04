@@ -2,20 +2,22 @@
 
 import fs from "fs/promises";
 import path from "path";
+import { createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { generateReceiptPdfBuffer } from "./utils/receiptGenerator";
 import { sendReceiptEmail, sendSellerOrderNotification } from "./utils/emailSender";
 import { sendWhatsAppReceipt, sendWhatsAppMessage } from "./utils/whatsAppSender";
 import {
   isFirebaseConfigured,
-  isFirebaseStorageConfigured,
   readFromFirebaseDb,
   writeToFirebaseDb,
-  uploadToFirebaseStorage,
 } from "@/lib/firebase";
+import {
+  isFirebaseAdminConfigured,
+  writeToFirebaseAdminDb,
+} from "@/lib/firebase-admin";
 
 const DB_PATH = path.join(process.cwd(), "src", "data", "db.json");
-const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 
 // In-memory cache for serverless runtimes
 declare global {
@@ -423,36 +425,53 @@ async function ensureDbExists() {
 }
 
 // Helper: Save DB to Firebase and local/tmp cache
-export async function saveDb(data: DatabaseSchema): Promise<boolean> {
-  global.__kohinoorDbCache = data;
+export async function saveDb(data: DatabaseSchema, requireFirebasePersistence = false): Promise<boolean> {
+  let firebaseWriteSucceeded = false;
+  const firebaseConfigured = isFirebaseConfigured();
 
-  // 1. Sync to Firebase Realtime Database
-  if (isFirebaseConfigured()) {
+  if (requireFirebasePersistence) {
+    firebaseWriteSucceeded = await writeToFirebaseAdminDb("database", data);
+  } else if (firebaseConfigured) {
     try {
-      await writeToFirebaseDb("database", data);
+      firebaseWriteSucceeded = await writeToFirebaseDb("database", data);
     } catch (fbErr) {
       console.error("[FIREBASE SAVE WARNING]:", fbErr);
     }
   }
 
-  // 2. Local disk write (for development / persistent environments)
+  if (requireFirebasePersistence && !firebaseWriteSucceeded) {
+    return false;
+  }
+
   try {
     await fs.mkdir(path.dirname(DB_PATH), { recursive: true });
     await fs.writeFile(DB_PATH, JSON.stringify(data, null, 2), "utf-8");
+    global.__kohinoorDbCache = data;
+    return true;
   } catch {
-    // 3. Fallback to /tmp in serverless environments
     try {
       const tmpPath = path.join("/tmp", "kohinoor_db.json");
       await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), "utf-8");
-    } catch {}
+      global.__kohinoorDbCache = data;
+      return true;
+    } catch {
+      if (firebaseWriteSucceeded) {
+        global.__kohinoorDbCache = data;
+        return true;
+      }
+      return false;
+    }
   }
-
-  return true;
 }
 
 // Get raw DB contents
 export async function getDb(): Promise<DatabaseSchema> {
-  // 1. Check Firebase Realtime Database first if configured
+  // 1. Check In-Memory Cache first (fastest, no network I/O)
+  if (global.__kohinoorDbCache && global.__kohinoorDbCache.events) {
+    return global.__kohinoorDbCache;
+  }
+
+  // 2. Check Firebase Realtime Database if configured (only when cache is cold)
   if (isFirebaseConfigured()) {
     try {
       const remoteDb = await readFromFirebaseDb<DatabaseSchema>("database");
@@ -463,11 +482,6 @@ export async function getDb(): Promise<DatabaseSchema> {
     } catch (fbErr) {
       console.warn("[FIREBASE READ FAILED, FALLING BACK]:", fbErr);
     }
-  }
-
-  // 2. Check In-Memory Cache
-  if (global.__kohinoorDbCache && global.__kohinoorDbCache.events) {
-    return global.__kohinoorDbCache;
   }
 
   // 3. Check /tmp cache
@@ -659,10 +673,11 @@ export async function getDb(): Promise<DatabaseSchema> {
       await saveDb(db);
     } else {
       global.__kohinoorDbCache = db;
-      // Auto-seed Firebase if it is configured
-      if (isFirebaseConfigured()) {
-        writeToFirebaseDb("database", db).catch(() => {});
-      }
+      // Note: Firebase write is intentionally omitted here.
+      // Data is synced to Firebase only via saveDb() when admin
+      // actions explicitly modify the database. Unauthenticated
+      // auto-seed writes cause 401/PERMISSION_DENIED errors when
+      // Firebase rules require auth.
     }
 
     return db;
@@ -686,13 +701,78 @@ export async function updateDb(data: DatabaseSchema): Promise<{ success: boolean
   if (!isAuthenticated) {
     return { success: false, error: "Unauthorized access" };
   }
+  if (!isFirebaseAdminConfigured()) {
+    return {
+      success: false,
+      error: "Firebase Admin credentials are missing. Configure FIREBASE_ADMIN_CLIENT_EMAIL and FIREBASE_ADMIN_PRIVATE_KEY.",
+    };
+  }
 
   try {
-    await saveDb(data);
+    const saved = await saveDb(data, true);
+    if (!saved) {
+      return {
+        success: false,
+        error: "Firebase Admin could not persist the admin changes. Check the service account and database URL.",
+      };
+    }
     return { success: true };
   } catch (error) {
     console.error("Error writing database:", error);
     return { success: false, error: "Failed to write data to database" };
+  }
+}
+
+export async function saveEventAction(event: EventItem): Promise<{
+  success: boolean;
+  event?: EventItem;
+  error?: string;
+}> {
+  try {
+    if (!(await checkAuth())) {
+      return { success: false, error: "Unauthorized access" };
+    }
+    if (!isFirebaseAdminConfigured()) {
+      return {
+        success: false,
+        error: "Firebase Admin credentials are missing. Configure FIREBASE_ADMIN_CLIENT_EMAIL and FIREBASE_ADMIN_PRIVATE_KEY.",
+      };
+    }
+    if (!event.title.trim() || !event.desc.trim()) {
+      return { success: false, error: "Event title and description are required." };
+    }
+
+    const db = await getDb();
+    const isNewEvent = !event.id;
+    const savedEvent = {
+      ...event,
+      id: isNewEvent ? `evt-${Date.now()}` : event.id,
+    };
+    const eventIndex = db.events.findIndex((currentEvent) => currentEvent.id === savedEvent.id);
+    let updatedEvents: EventItem[];
+
+    if (isNewEvent) {
+      updatedEvents = [...db.events, savedEvent];
+    } else if (eventIndex === -1) {
+      return { success: false, error: "This event no longer exists. Refresh and try again." };
+    } else {
+      updatedEvents = db.events.map((currentEvent) =>
+        currentEvent.id === savedEvent.id ? savedEvent : currentEvent
+      );
+    }
+
+    const saved = await saveDb({ ...db, events: updatedEvents }, true);
+    if (!saved) {
+      return {
+        success: false,
+        error: "Firebase Admin could not persist the event. Check the service account and database URL.",
+      };
+    }
+
+    return { success: true, event: savedEvent };
+  } catch (error) {
+    console.error("Error saving event:", error);
+    return { success: false, error: "Failed to save event data." };
   }
 }
 
@@ -723,12 +803,16 @@ export async function logoutAction(): Promise<{ success: boolean }> {
 
 // Cloud status check action
 export async function getCloudStatusAction(): Promise<{
-  firebaseConfigured: boolean;
-  storageConfigured: boolean;
+  cloudinaryConfigured: boolean;
+  firebaseAdminConfigured: boolean;
 }> {
   return {
-    firebaseConfigured: isFirebaseConfigured(),
-    storageConfigured: isFirebaseStorageConfigured(),
+    cloudinaryConfigured: Boolean(
+      process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+    ),
+    firebaseAdminConfigured: isFirebaseAdminConfigured(),
   };
 }
 
@@ -739,60 +823,71 @@ export async function uploadPhotoAction(formData: FormData): Promise<{ success: 
     return { success: false, error: "Unauthorized access" };
   }
 
-  const file = formData.get("file") as File;
-  if (!file) {
+  const fileValue = formData.get("file");
+  if (!(fileValue instanceof File)) {
     return { success: false, error: "No file provided" };
   }
+  const file = fileValue;
 
   // Verify file is an image
   if (!file.type.startsWith("image/")) {
     return { success: false, error: "Uploaded file must be an image" };
   }
 
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+  const apiKey = process.env.CLOUDINARY_API_KEY;
+  const apiSecret = process.env.CLOUDINARY_API_SECRET;
+  if (!cloudName || !apiKey || !apiSecret) {
+    return {
+      success: false,
+      error: "Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.",
+    };
+  }
+  if (!/^[a-zA-Z0-9_-]+$/.test(cloudName)) {
+    return { success: false, error: "CLOUDINARY_CLOUD_NAME is invalid." };
+  }
+
+  const folder = formData.get("folder") === "events" ? "kohinoor/events" : "kohinoor/admin";
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const signature = createHash("sha1")
+    .update(`folder=${folder}&timestamp=${timestamp}${apiSecret}`)
+    .digest("hex");
+
   try {
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
+    const uploadData = new FormData();
+    uploadData.append("file", file);
+    uploadData.append("api_key", apiKey);
+    uploadData.append("timestamp", timestamp);
+    uploadData.append("folder", folder);
+    uploadData.append("signature", signature);
 
-    // Strategy 1: Firebase Storage (Primary Cloud CDN)
-    if (isFirebaseStorageConfigured()) {
-      try {
-        const fbRes = await uploadToFirebaseStorage(buffer, file.name, file.type, "admin");
-        if (fbRes.success && fbRes.url) {
-          return {
-            success: true,
-            url: fbRes.url,
-          };
-        }
-        console.warn("[FIREBASE STORAGE UPLOAD FAILED, FALLING BACK]:", fbRes.error);
-      } catch (fbErr) {
-        console.warn("[FIREBASE STORAGE EXCEPTION, FALLING BACK]:", fbErr);
-      }
+    const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+      method: "POST",
+      body: uploadData,
+      cache: "no-store",
+    });
+    const result = await response.json() as {
+      secure_url?: string;
+      error?: { message?: string };
+    };
+
+    if (!response.ok) {
+      const error = result.error?.message || `Cloudinary upload failed with status ${response.status}.`;
+      console.error("[CLOUDINARY UPLOAD FAILED]:", error);
+      return { success: false, error };
+    }
+    if (typeof result.secure_url !== "string") {
+      console.error("[CLOUDINARY UPLOAD FAILED]: Missing secure URL in response.");
+      return { success: false, error: "Cloudinary did not return an image URL." };
     }
 
-    // Strategy 2: Local disk write (for local development)
-    try {
-      await fs.mkdir(UPLOADS_DIR, { recursive: true });
-      const timestamp = Date.now();
-      const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-      const filename = `${timestamp}_${safeName}`;
-      const filePath = path.join(UPLOADS_DIR, filename);
-      await fs.writeFile(filePath, buffer);
-      return {
-        success: true,
-        url: `/uploads/${filename}`,
-      };
-    } catch {
-      // Strategy 3: Optimized Base64 Data URL (serverless read-only safe fallback)
-      const base64 = buffer.toString("base64");
-      const dataUrl = `data:${file.type || "image/jpeg"};base64,${base64}`;
-      return {
-        success: true,
-        url: dataUrl,
-      };
-    }
+    return { success: true, url: result.secure_url };
   } catch (error) {
-    console.error("Error during file upload:", error);
-    return { success: false, error: "Failed to process uploaded file" };
+    console.error("[CLOUDINARY UPLOAD ERROR]:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to upload image to Cloudinary.",
+    };
   }
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Lock,
@@ -53,6 +53,7 @@ import {
   loginAction,
   logoutAction,
   checkAuth,
+  saveEventAction,
   uploadPhotoAction,
   getCloudStatusAction,
   resendReceiptAction,
@@ -217,10 +218,12 @@ export default function AdminPage() {
 
   // Upload state
   const [uploadingImage, setUploadingImage] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Cloud backend status (Firebase vs local mode)
-  const [cloudStatus, setCloudStatus] = useState<{ firebaseConfigured: boolean; storageConfigured: boolean } | null>(null);
+  // Cloud image storage status
+  const [cloudStatus, setCloudStatus] = useState<{
+    cloudinaryConfigured: boolean;
+    firebaseAdminConfigured: boolean;
+  } | null>(null);
 
   // Fetch auth & database on load
   useEffect(() => {
@@ -267,8 +270,12 @@ export default function AdminPage() {
       const res = await loginAction(password);
       if (res.success) {
         setAuthenticated(true);
-        const data = await getDb();
+        const [data, status] = await Promise.all([
+          getDb(),
+          getCloudStatusAction()
+        ]);
         setDb(data);
+        setCloudStatus(status);
         showToast("success", "Successfully logged in as administrator");
       } else {
         setLoginError(res.error || "Incorrect password");
@@ -315,7 +322,8 @@ export default function AdminPage() {
 
   // Image Upload handler (with automatic client-side compression & cloud sync)
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, forEdit: "new" | "edit" | "event" | "plant" | "cafe") => {
-    const files = e.target.files;
+    const input = e.currentTarget;
+    const files = input.files;
     if (!files || files.length === 0) return;
 
     setUploadingImage(true);
@@ -327,7 +335,7 @@ export default function AdminPage() {
       if (remainingSlots <= 0) {
         showToast("error", "Maximum limit of 5 photos reached.");
         setUploadingImage(false);
-        if (fileInputRef.current) fileInputRef.current.value = "";
+        input.value = "";
         return;
       }
 
@@ -340,6 +348,7 @@ export default function AdminPage() {
           const optimizedFile = await compressImageFile(file);
           const formData = new FormData();
           formData.append("file", optimizedFile);
+          formData.append("folder", "events");
           const res = await uploadPhotoAction(formData);
           return res;
         });
@@ -366,15 +375,14 @@ export default function AdminPage() {
         }
 
         if (failedCount > 0) {
-          showToast("error", `Failed to upload ${failedCount} image(s).`);
+          const firstError = results.find((res) => !res.success)?.error;
+          showToast("error", `Failed to upload ${failedCount} image(s). ${firstError || ""}`);
         }
       } catch (err) {
-        showToast("error", "Server error during multiple image upload");
+        showToast("error", err instanceof Error ? err.message : "Server error during multiple image upload");
       } finally {
         setUploadingImage(false);
-        if (fileInputRef.current) {
-          fileInputRef.current.value = "";
-        }
+        input.value = "";
       }
     } else {
       const file = files[0];
@@ -409,12 +417,10 @@ export default function AdminPage() {
           showToast("error", res.error || "Image upload failed");
         }
       } catch (err) {
-        showToast("error", "Server error during image upload");
+        showToast("error", err instanceof Error ? err.message : "Server error during image upload");
       } finally {
         setUploadingImage(false);
-        if (fileInputRef.current) {
-          fileInputRef.current.value = "";
-        }
+        input.value = "";
       }
     }
   };
@@ -424,27 +430,41 @@ export default function AdminPage() {
   // ==========================================
   const handleSaveEvent = async () => {
     if (!db || !editingEvent) return;
+    if (uploadingImage) {
+      showToast("info", "Please wait for event photo uploads to finish before publishing.");
+      return;
+    }
+    if (saving) return;
     if (!editingEvent.title || !editingEvent.desc) {
       showToast("error", "Please fill in all event fields");
       return;
     }
 
-    let updatedEvents = [...db.events];
-    if (isAddingEvent) {
-      updatedEvents.push({
-        ...editingEvent,
-        id: `evt-${Date.now()}`
-      });
-    } else {
-      updatedEvents = updatedEvents.map((evt) =>
-        evt.id === editingEvent.id ? editingEvent : evt
-      );
-    }
+    setSaving(true);
+    try {
+      const result = await saveEventAction(editingEvent);
+      if (!result.success || !result.event) {
+        showToast("error", result.error || "Failed to publish event");
+        return;
+      }
 
-    const success = await saveDatabase({ ...db, events: updatedEvents });
-    if (success) {
+      const savedEvent = result.event;
+      setDb((currentDb) => {
+        if (!currentDb) return currentDb;
+        const eventExists = currentDb.events.some((event) => event.id === savedEvent.id);
+        const events = eventExists
+          ? currentDb.events.map((event) => event.id === savedEvent.id ? savedEvent : event)
+          : [...currentDb.events, savedEvent];
+        return { ...currentDb, events };
+      });
       setEditingEvent(null);
       setIsAddingEvent(false);
+      showToast("success", "Event published successfully");
+    } catch (error) {
+      console.error("Failed to publish event:", error);
+      showToast("error", "Server communication failed while publishing the event");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1008,15 +1028,26 @@ export default function AdminPage() {
 
           {cloudStatus && (
             <div className="hidden sm:flex items-center">
-              {cloudStatus.firebaseConfigured ? (
+              {cloudStatus.cloudinaryConfigured ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  Firebase Cloud Active
+                  Cloudinary Images Active
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 text-slate-400 border border-slate-700">
                   <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  Local / Serverless Mode
+                  Cloudinary Not Configured
+                </span>
+              )}
+              {cloudStatus.firebaseAdminConfigured ? (
+                <span className="ml-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  Database Writes Active
+                </span>
+              ) : (
+                <span className="ml-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  Firebase Admin Credentials Missing
                 </span>
               )}
             </div>
@@ -1240,6 +1271,7 @@ export default function AdminPage() {
                         type="file"
                         accept="image/*"
                         multiple
+                        disabled={uploadingImage}
                         onChange={(e) => handleImageUpload(e, "event")}
                         className="hidden"
                         id="event-file-upload"
@@ -1354,6 +1386,7 @@ export default function AdminPage() {
                       </button>
                       <button
                         onClick={handleSaveEvent}
+                        disabled={uploadingImage || saving}
                         className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/10 transition-colors"
                       >
                         <Save className="w-4 h-4" />
@@ -1390,9 +1423,9 @@ export default function AdminPage() {
                                 <IconPreview name={evt.iconName} className="w-3 h-3 md:w-3.5 md:h-3.5 stroke-[2.5]" />
                               </div>
                             </div>
-                          ) : evt.imageSrc ? (
+                          ) : evt.imageSrc || evt.images?.[0] ? (
                             <div className="w-12 h-12 md:w-14 md:h-14 rounded-xl overflow-hidden border border-slate-200 shrink-0 relative bg-slate-50 shadow-sm flex items-center justify-center">
-                              <img src={evt.imageSrc} alt={evt.title} className="w-full h-full object-cover" />
+                              <img src={evt.imageSrc || evt.images?.[0]} alt={evt.title} className="w-full h-full object-cover" />
                               <div className="absolute -bottom-1 -right-1 w-5 h-5 md:w-6 md:h-6 bg-sky-500 border border-white rounded-full flex items-center justify-center text-white p-1">
                                 <IconPreview name={evt.iconName} className="w-3 h-3 md:w-3.5 md:h-3.5 stroke-[2.5]" />
                               </div>
@@ -1806,7 +1839,6 @@ export default function AdminPage() {
                           <input
                             type="file"
                             accept="image/*"
-                            ref={fileInputRef}
                             onChange={(e) => handleImageUpload(e, isAddingPhoto ? "new" : "edit")}
                             className="hidden"
                             id="gallery-file-upload"

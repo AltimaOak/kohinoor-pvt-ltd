@@ -1,0 +1,48 @@
+import { cert, getApps, initializeApp } from "firebase-admin/app";
+import { getDatabase } from "firebase-admin/database";
+
+const ADMIN_APP_NAME = "kohinoor-server";
+
+function getAdminConfig() {
+  const projectId = process.env.FIREBASE_ADMIN_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  const databaseURL = process.env.FIREBASE_DATABASE_URL || process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL;
+  const clientEmail = process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_ADMIN_PRIVATE_KEY?.replace(/\\n/g, "\n");
+
+  if (!projectId || !databaseURL || !clientEmail || !privateKey) return null;
+
+  return { projectId, databaseURL, clientEmail, privateKey };
+}
+
+export function isFirebaseAdminConfigured(): boolean {
+  return getAdminConfig() !== null;
+}
+
+export async function writeToFirebaseAdminDb<T>(dbPath: string, data: T): Promise<boolean> {
+  try {
+    const config = getAdminConfig();
+    if (!config) {
+      console.error(
+        "[FIREBASE ADMIN CONFIG MISSING]: Set FIREBASE_ADMIN_CLIENT_EMAIL and FIREBASE_ADMIN_PRIVATE_KEY."
+      );
+      return false;
+    }
+
+    const app = getApps().find((existingApp) => existingApp.name === ADMIN_APP_NAME) ||
+      initializeApp({
+        credential: cert({
+          projectId: config.projectId,
+          clientEmail: config.clientEmail,
+          privateKey: config.privateKey,
+        }),
+        databaseURL: config.databaseURL,
+      }, ADMIN_APP_NAME);
+
+    const cleanPath = dbPath.replace(/^\/+|\/+$/g, "");
+    await getDatabase(app).ref(cleanPath).set(data);
+    return true;
+  } catch (error) {
+    console.error("[FIREBASE ADMIN DATABASE WRITE ERROR]:", error);
+    return false;
+  }
+}
