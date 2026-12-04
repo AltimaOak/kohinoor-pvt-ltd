@@ -439,6 +439,7 @@ export default function EventsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {events.map((evt, idx) => {
             const Icon = (LucideIcons as unknown as Record<string, React.ComponentType<{ className?: string }>>)[evt.iconName] || LucideIcons.HelpCircle;
+            const eventImageSrc = evt.imageSrc || evt.images?.[0];
             return (
               <motion.div
                 initial={{ opacity: 0, y: 15 }}
@@ -450,10 +451,10 @@ export default function EventsPage() {
                 className="rounded-2xl border border-slate-200/80 bg-white hover:border-sky-300 hover:shadow-lg hover:shadow-sky-500/5 transition-all duration-300 flex flex-col overflow-hidden group h-full cursor-pointer shadow-sm"
               >
                 {/* Event Image Banner on Card */}
-                {evt.imageSrc ? (
+                {eventImageSrc ? (
                   <div className="aspect-[16/10] w-full overflow-hidden relative border-b border-slate-100 bg-slate-50 shrink-0">
                     <img
-                      src={evt.imageSrc}
+                      src={eventImageSrc}
                       alt={evt.title}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />

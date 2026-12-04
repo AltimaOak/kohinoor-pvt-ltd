@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Lock,
@@ -51,7 +51,11 @@ import {
   loginAction,
   logoutAction,
   checkAuth,
+  saveEventAction,
   uploadPhotoAction,
+  getCloudStatusAction,
+  resendReceiptAction,
+  resendEmailReceiptAction,
   updateOrderStatusAction,
   DatabaseSchema,
   EventItem,
@@ -62,6 +66,65 @@ import {
   HealthCheckupCard
 } from "@/app/actions";
 import * as LucideIcons from "lucide-react";
+
+// Client-side image compressor for instant, lightweight uploads
+async function compressImageFile(file: File, maxWidth = 1600, maxHeight = 1600, quality = 0.85): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/svg+xml" || file.type === "image/gif") {
+    return file;
+  }
+
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (readerEvent) => {
+      const img = new Image();
+      img.onload = () => {
+        let width = img.width;
+        let height = img.height;
+
+        if (width > maxWidth || height > maxHeight) {
+          if (width > height) {
+            height = Math.round((height * maxWidth) / width);
+            width = maxWidth;
+          } else {
+            width = Math.round((width * maxHeight) / height);
+            height = maxHeight;
+          }
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const compressedFile = new File([blob], file.name.replace(/\.[^/.]+$/, ".jpg"), {
+              type: "image/jpeg",
+              lastModified: Date.now(),
+            });
+            resolve(compressedFile);
+          },
+          "image/jpeg",
+          quality
+        );
+      };
+      img.onerror = () => resolve(file);
+      img.src = readerEvent.target?.result as string;
+    };
+    reader.onerror = () => resolve(file);
+    reader.readAsDataURL(file);
+  });
+}
 
 // Curated list of popular Lucide Icons for selection
 const POPULAR_ICONS = [
@@ -151,7 +214,12 @@ export default function AdminPage() {
 
   // Upload state
   const [uploadingImage, setUploadingImage] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Cloud image storage status
+  const [cloudStatus, setCloudStatus] = useState<{
+    cloudinaryConfigured: boolean;
+    firebaseAdminConfigured: boolean;
+  } | null>(null);
 
   // Fetch auth & database on load
   useEffect(() => {
@@ -160,8 +228,12 @@ export default function AdminPage() {
         const isAuth = await checkAuth();
         setAuthenticated(isAuth);
         if (isAuth) {
-          const data = await getDb();
+          const [data, status] = await Promise.all([
+            getDb(),
+            getCloudStatusAction()
+          ]);
           setDb(data);
+          setCloudStatus(status);
         }
       } catch (err) {
         showToast("error", "Failed to connect to the database");
@@ -194,8 +266,12 @@ export default function AdminPage() {
       const res = await loginAction(password);
       if (res.success) {
         setAuthenticated(true);
-        const data = await getDb();
+        const [data, status] = await Promise.all([
+          getDb(),
+          getCloudStatusAction()
+        ]);
         setDb(data);
+        setCloudStatus(status);
         showToast("success", "Successfully logged in as administrator");
       } else {
         setLoginError(res.error || "Incorrect password");
@@ -240,9 +316,10 @@ export default function AdminPage() {
     }
   };
 
-  // Image Upload handler
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, forEdit: "new" | "edit" | "event") => {
-    const files = e.target.files;
+  // Image Upload handler (with automatic client-side compression & cloud sync)
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, forEdit: "new" | "edit" | "event" | "plant" | "cafe") => {
+    const input = e.currentTarget;
+    const files = input.files;
     if (!files || files.length === 0) return;
 
     setUploadingImage(true);
@@ -254,17 +331,20 @@ export default function AdminPage() {
       if (remainingSlots <= 0) {
         showToast("error", "Maximum limit of 5 photos reached.");
         setUploadingImage(false);
-        if (fileInputRef.current) fileInputRef.current.value = "";
+        input.value = "";
         return;
       }
 
       const filesToUpload = filesArray.slice(0, remainingSlots);
-      showToast("info", `Uploading ${filesToUpload.length} image(s)...`);
+      showToast("info", `Optimizing & uploading ${filesToUpload.length} image(s)...`);
 
       try {
         const uploadPromises = filesToUpload.map(async (file) => {
+          // 1. Client-side compress image for fast, reliable upload
+          const optimizedFile = await compressImageFile(file);
           const formData = new FormData();
-          formData.append("file", file);
+          formData.append("file", optimizedFile);
+          formData.append("folder", "events");
           const res = await uploadPhotoAction(formData);
           return res;
         });
@@ -291,23 +371,25 @@ export default function AdminPage() {
         }
 
         if (failedCount > 0) {
-          showToast("error", `Failed to upload ${failedCount} image(s).`);
+          const firstError = results.find((res) => !res.success)?.error;
+          showToast("error", `Failed to upload ${failedCount} image(s). ${firstError || ""}`);
         }
       } catch (err) {
-        showToast("error", "Server error during multiple image upload");
+        showToast("error", err instanceof Error ? err.message : "Server error during multiple image upload");
       } finally {
         setUploadingImage(false);
-        if (fileInputRef.current) {
-          fileInputRef.current.value = "";
-        }
+        input.value = "";
       }
     } else {
       const file = files[0];
-      const formData = new FormData();
-      formData.append("file", file);
-      showToast("info", "Uploading image...");
+      showToast("info", "Optimizing & uploading image...");
 
       try {
+        // 1. Client-side compress image for fast, reliable upload
+        const optimizedFile = await compressImageFile(file);
+        const formData = new FormData();
+        formData.append("file", optimizedFile);
+
         const res = await uploadPhotoAction(formData);
         if (res.success && res.url) {
           showToast("success", "Image uploaded successfully");
@@ -327,12 +409,10 @@ export default function AdminPage() {
           showToast("error", res.error || "Image upload failed");
         }
       } catch (err) {
-        showToast("error", "Server error during image upload");
+        showToast("error", err instanceof Error ? err.message : "Server error during image upload");
       } finally {
         setUploadingImage(false);
-        if (fileInputRef.current) {
-          fileInputRef.current.value = "";
-        }
+        input.value = "";
       }
     }
   };
@@ -342,27 +422,41 @@ export default function AdminPage() {
   // ==========================================
   const handleSaveEvent = async () => {
     if (!db || !editingEvent) return;
+    if (uploadingImage) {
+      showToast("info", "Please wait for event photo uploads to finish before publishing.");
+      return;
+    }
+    if (saving) return;
     if (!editingEvent.title || !editingEvent.desc) {
       showToast("error", "Please fill in all event fields");
       return;
     }
 
-    let updatedEvents = [...db.events];
-    if (isAddingEvent) {
-      updatedEvents.push({
-        ...editingEvent,
-        id: `evt-${Date.now()}`
-      });
-    } else {
-      updatedEvents = updatedEvents.map((evt) =>
-        evt.id === editingEvent.id ? editingEvent : evt
-      );
-    }
+    setSaving(true);
+    try {
+      const result = await saveEventAction(editingEvent);
+      if (!result.success || !result.event) {
+        showToast("error", result.error || "Failed to publish event");
+        return;
+      }
 
-    const success = await saveDatabase({ ...db, events: updatedEvents });
-    if (success) {
+      const savedEvent = result.event;
+      setDb((currentDb) => {
+        if (!currentDb) return currentDb;
+        const eventExists = currentDb.events.some((event) => event.id === savedEvent.id);
+        const events = eventExists
+          ? currentDb.events.map((event) => event.id === savedEvent.id ? savedEvent : event)
+          : [...currentDb.events, savedEvent];
+        return { ...currentDb, events };
+      });
       setEditingEvent(null);
       setIsAddingEvent(false);
+      showToast("success", "Event published successfully");
+    } catch (error) {
+      console.error("Failed to publish event:", error);
+      showToast("error", "Server communication failed while publishing the event");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -761,6 +855,33 @@ export default function AdminPage() {
           <span className="text-[14px] md:text-[15px] font-semibold tracking-tight truncate max-w-[150px] md:max-w-none">
             Kohinoor Towers
           </span>
+
+          {cloudStatus && (
+            <div className="hidden sm:flex items-center">
+              {cloudStatus.cloudinaryConfigured ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  Cloudinary Images Active
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 text-slate-400 border border-slate-700">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  Cloudinary Not Configured
+                </span>
+              )}
+              {cloudStatus.firebaseAdminConfigured ? (
+                <span className="ml-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  Database Writes Active
+                </span>
+              ) : (
+                <span className="ml-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  Firebase Admin Credentials Missing
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-3 md:gap-4 shrink-0">
@@ -968,6 +1089,7 @@ export default function AdminPage() {
                         type="file"
                         accept="image/*"
                         multiple
+                        disabled={uploadingImage}
                         onChange={(e) => handleImageUpload(e, "event")}
                         className="hidden"
                         id="event-file-upload"
@@ -1082,7 +1204,8 @@ export default function AdminPage() {
                       </button>
                       <button
                         onClick={handleSaveEvent}
-                        className="min-h-11 flex items-center justify-center gap-1.5 px-6 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/10 transition-colors"
+                        disabled={uploadingImage || saving}
+                        className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-md shadow-sky-500/10 transition-colors"
                       >
                         <Save className="w-4 h-4" />
                         <span>Publish Event</span>
@@ -1118,9 +1241,9 @@ export default function AdminPage() {
                                 <IconPreview name={evt.iconName} className="w-3 h-3 md:w-3.5 md:h-3.5 stroke-[2.5]" />
                               </div>
                             </div>
-                          ) : evt.imageSrc ? (
+                          ) : evt.imageSrc || evt.images?.[0] ? (
                             <div className="w-12 h-12 md:w-14 md:h-14 rounded-xl overflow-hidden border border-slate-200 shrink-0 relative bg-slate-50 shadow-sm flex items-center justify-center">
-                              <img src={evt.imageSrc} alt={evt.title} className="w-full h-full object-cover" />
+                              <img src={evt.imageSrc || evt.images?.[0]} alt={evt.title} className="w-full h-full object-cover" />
                               <div className="absolute -bottom-1 -right-1 w-5 h-5 md:w-6 md:h-6 bg-sky-500 border border-white rounded-full flex items-center justify-center text-white p-1">
                                 <IconPreview name={evt.iconName} className="w-3 h-3 md:w-3.5 md:h-3.5 stroke-[2.5]" />
                               </div>
@@ -1534,7 +1657,6 @@ export default function AdminPage() {
                           <input
                             type="file"
                             accept="image/*"
-                            ref={fileInputRef}
                             onChange={(e) => handleImageUpload(e, isAddingPhoto ? "new" : "edit")}
                             className="hidden"
                             id="gallery-file-upload"

@@ -24,8 +24,14 @@
       "title": "National safety week/ Fire Safety Week",
       "desc": "National Safety Week and National Fire Service Week are major annual campaigns  designed to prevent accidents, educate the public, and honor those who protect us. Both feature mock drills, safety pledges, and awareness in workplaces.",
       "iconName": "Calendar",
-      "imageSrc": "",
-      "images": [],
+      "imageSrc": "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375960/kohinoor/events/bxyuekxtaxra4yizw0dm.jpg",
+      "images": [
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375960/kohinoor/events/bxyuekxtaxra4yizw0dm.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375961/kohinoor/events/vlok0vvyzcejneibkn78.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375962/kohinoor/events/ofx2kcpto0h7pgmdbghm.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375963/kohinoor/events/i3hxhyubxn1uzy1pyvxt.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375963/kohinoor/events/rmxm8debsyvnfxxbjriv.jpg"
+      ],
       "highlights": [
         "Mock Fire Drills",
         "Safety Pledge",
@@ -77,8 +83,14 @@
       "title": "Dj Navrtri Nights",
       "desc": "Dj Navratri nights bring the high-energy, pulsing beats of traditional Garba and Dandiya combined with modern EDM, Bollywood remixes",
       "iconName": "Calendar",
-      "imageSrc": "",
-      "images": [],
+      "imageSrc": "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376310/kohinoor/events/hkpsu0owlox0bnhcaphh.jpg",
+      "images": [
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376310/kohinoor/events/hkpsu0owlox0bnhcaphh.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376309/kohinoor/events/iaxmtrkykcherocdcskz.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376311/kohinoor/events/jcn8nziukhwhse6pqen5.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376312/kohinoor/events/ukn9z9nyqoqgjbnxvdkn.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376313/kohinoor/events/takcgv6z76cwu26dso1n.jpg"
+      ],
       "highlights": [
         "Live DJ Beats",
         "Garba & Dandiya",
@@ -96,7 +108,15 @@
         "Health Checkup",
         "Refreshments Provided",
         "Certificates for Donors"
-      ]
+      ],
+      "images": [
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375987/kohinoor/events/xp4xcnf70xki2ksmsjtw.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375991/kohinoor/events/aoopzghfyxl2c049bkcq.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375989/kohinoor/events/fmqcm9gzf4agbdpykttn.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375990/kohinoor/events/mkyvouja7pmgx3lqqjxt.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375988/kohinoor/events/diqtuixsyx03uhuonowv.jpg"
+      ],
+      "imageSrc": "https://res.cloudinary.com/dkw519rgn/image/upload/v1796375987/kohinoor/events/xp4xcnf70xki2ksmsjtw.jpg"
     },
     {
       "id": "evt-rangoli",
@@ -110,26 +130,12 @@
         "Traditional Themes"
       ],
       "images": [
-        "/uploads/1783066623134_WhatsApp_Image_2026-07-03_at_1.33.10_PM.jpeg",
-        "/uploads/1783066623215_WhatsApp_Image_2026-07-03_at_1.33.49_PM.jpeg",
-        "/uploads/1783066623297_WhatsApp_Image_2026-07-03_at_1.33.50_PM.jpeg",
-        "/uploads/1783066623394_WhatsApp_Image_2026-07-03_at_1.33.51_PM.jpeg"
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376017/kohinoor/events/jwlynatchebkafovsgxl.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376018/kohinoor/events/pbfggno8heumtbhj5stw.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376019/kohinoor/events/rnph6zsommo0nreplhwp.jpg",
+        "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376020/kohinoor/events/d6t4xqyoxokseerauhqz.jpg"
       ],
-      "imageSrc": "/uploads/1783066623134_WhatsApp_Image_2026-07-03_at_1.33.10_PM.jpeg"
-    },
-    {
-      "id": "evt-1782286518872",
-      "title": "Christmas Celebration ",
-      "desc": "Christmas is celebrated with a unique blend of traditional midnight masses, dazzling street illuminations, and festive feasts",
-      "iconName": "Calendar",
-      "imageSrc": "",
-      "images": [],
-      "highlights": [
-        "Secret Santa",
-        "Festive Feasts",
-        "Carols Singing",
-        "Decorations Contest"
-      ]
+      "imageSrc": "https://res.cloudinary.com/dkw519rgn/image/upload/v1796376017/kohinoor/events/jwlynatchebkafovsgxl.jpg"
     }
   ],
   "services": [
@@ -200,7 +206,7 @@
     }
   ],
   "contacts": {
-    "siteAddress": "Kohinoor CIty, B-2,Commercial-2,Kirol Road,Kurla(W),Mumbai-400070",
+    "siteAddress": "Kohinoor  Commercial 2, B-2, Kirol Road Kurla (West) Mumbai- 400070.",
     "siteAddressMapLink": "https://www.google.com/maps/search/?api=1&query=19.081217639276872,72.88618379404903",
     "managers": [
       {
@@ -238,7 +244,7 @@
     "description": "Lush green oasis within the Kohinoor complex offering a wide selection of indoor and outdoor plants to brighten your workspace and improve air quality.",
     "location": "Tower-1 back side near Entry Ramp ground floor",
     "timing": "9:00 AM - 6:00 PM (Monday - Sunday)",
-    "contact": "+91 9372025677",
+    "contact": "8657935459",
     "plants": [
       {
         "id": "plant-snake",

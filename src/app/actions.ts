@@ -2,12 +2,27 @@
 
 import fs from "fs/promises";
 import path from "path";
+import { createHash } from "node:crypto";
 import { cookies, headers } from "next/headers";
-import { sendSellerOrderNotification } from "./utils/emailSender";
-import { sendWhatsAppMessage } from "./utils/whatsAppSender";
+import { generateReceiptPdfBuffer } from "./utils/receiptGenerator";
+import { sendReceiptEmail, sendSellerOrderNotification } from "./utils/emailSender";
+import { sendWhatsAppReceipt, sendWhatsAppMessage } from "./utils/whatsAppSender";
+import {
+  isFirebaseConfigured,
+  readFromFirebaseDb,
+  writeToFirebaseDb,
+} from "@/lib/firebase";
+import {
+  isFirebaseAdminConfigured,
+  writeToFirebaseAdminDb,
+} from "@/lib/firebase-admin";
 
 const DB_PATH = path.join(process.cwd(), "src", "data", "db.json");
-const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
+
+// In-memory cache for serverless runtimes
+declare global {
+  var __kohinoorDbCache: DatabaseSchema | undefined;
+}
 
 // Password hashing is not strictly required for local default, but env password or fallback
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "kohinoor-admin";
@@ -368,17 +383,90 @@ async function ensureDbExists() {
         doctorName: "Dr. Reshma Nikam"
       }
     };
+    try {
+      await fs.mkdir(path.dirname(DB_PATH), { recursive: true });
+      await fs.writeFile(DB_PATH, JSON.stringify(initialData, null, 2), "utf-8");
+    } catch {}
+  }
+}
+
+// Helper: Save DB to Firebase and local/tmp cache
+export async function saveDb(data: DatabaseSchema, requireFirebasePersistence = false): Promise<boolean> {
+  let firebaseWriteSucceeded = false;
+  const firebaseConfigured = isFirebaseConfigured();
+
+  if (requireFirebasePersistence) {
+    firebaseWriteSucceeded = await writeToFirebaseAdminDb("database", data);
+  } else if (firebaseConfigured) {
+    try {
+      firebaseWriteSucceeded = await writeToFirebaseDb("database", data);
+    } catch (fbErr) {
+      console.error("[FIREBASE SAVE WARNING]:", fbErr);
+    }
+  }
+
+  if (requireFirebasePersistence && !firebaseWriteSucceeded) {
+    return false;
+  }
+
+  try {
     await fs.mkdir(path.dirname(DB_PATH), { recursive: true });
-    await fs.writeFile(DB_PATH, JSON.stringify(initialData, null, 2), "utf-8");
+    await fs.writeFile(DB_PATH, JSON.stringify(data, null, 2), "utf-8");
+    global.__kohinoorDbCache = data;
+    return true;
+  } catch {
+    try {
+      const tmpPath = path.join("/tmp", "kohinoor_db.json");
+      await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), "utf-8");
+      global.__kohinoorDbCache = data;
+      return true;
+    } catch {
+      if (firebaseWriteSucceeded) {
+        global.__kohinoorDbCache = data;
+        return true;
+      }
+      return false;
+    }
   }
 }
 
 // Get raw DB contents
 export async function getDb(): Promise<DatabaseSchema> {
+  // 1. Check In-Memory Cache first (fastest, no network I/O)
+  if (global.__kohinoorDbCache && global.__kohinoorDbCache.events) {
+    return global.__kohinoorDbCache;
+  }
+
+  // 2. Check Firebase Realtime Database if configured (only when cache is cold)
+  if (isFirebaseConfigured()) {
+    try {
+      const remoteDb = await readFromFirebaseDb<DatabaseSchema>("database");
+      if (remoteDb && remoteDb.events && Array.isArray(remoteDb.events)) {
+        global.__kohinoorDbCache = remoteDb;
+        return remoteDb;
+      }
+    } catch (fbErr) {
+      console.warn("[FIREBASE READ FAILED, FALLING BACK]:", fbErr);
+    }
+  }
+
+  // 3. Check /tmp cache
+  try {
+    const tmpData = await fs.readFile(path.join("/tmp", "kohinoor_db.json"), "utf-8");
+    const parsed = JSON.parse(tmpData) as DatabaseSchema;
+    if (parsed && parsed.events) {
+      global.__kohinoorDbCache = parsed;
+      return parsed;
+    }
+  } catch {}
+
+  // 4. Fallback to local DB_PATH file
   await ensureDbExists();
   try {
     const data = await fs.readFile(DB_PATH, "utf-8");
     const db = JSON.parse(data) as DatabaseSchema;
+
+    let hasUpdates = false;
 
     // Auto-migrate if nursery is missing
     if (!db.nursery) {
@@ -415,7 +503,7 @@ export async function getDb(): Promise<DatabaseSchema> {
         ],
         orders: []
       };
-      await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
+      hasUpdates = true;
     }
 
     // Auto-migrate if cafeteria is missing
@@ -483,11 +571,16 @@ export async function getDb(): Promise<DatabaseSchema> {
         ],
         orders: []
       };
-      await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
+      hasUpdates = true;
     }
 
-    // Auto-migrate if orders are missing
-    let hasUpdates = false;
+    // Auto-migrate if receipts is missing
+    if (!db.receipts) {
+      db.receipts = [];
+      hasUpdates = true;
+    }
+
+    // Auto-migrate if orders or receiptLogs are missing
     if (!db.orders) {
       db.orders = [];
       hasUpdates = true;
@@ -511,12 +604,20 @@ export async function getDb(): Promise<DatabaseSchema> {
     }
 
     if (hasUpdates) {
-      await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
+      await saveDb(db);
+    } else {
+      global.__kohinoorDbCache = db;
+      // Note: Firebase write is intentionally omitted here.
+      // Data is synced to Firebase only via saveDb() when admin
+      // actions explicitly modify the database. Unauthenticated
+      // auto-seed writes cause 401/PERMISSION_DENIED errors when
+      // Firebase rules require auth.
     }
 
     return db;
   } catch (error) {
     console.error("Error reading database:", error);
+    if (global.__kohinoorDbCache) return global.__kohinoorDbCache;
     throw new Error("Failed to read database");
   }
 }
@@ -534,14 +635,78 @@ export async function updateDb(data: DatabaseSchema): Promise<{ success: boolean
   if (!isAuthenticated) {
     return { success: false, error: "Unauthorized access" };
   }
+  if (!isFirebaseAdminConfigured()) {
+    return {
+      success: false,
+      error: "Firebase Admin credentials are missing. Configure FIREBASE_ADMIN_CLIENT_EMAIL and FIREBASE_ADMIN_PRIVATE_KEY.",
+    };
+  }
 
   try {
-    await fs.mkdir(path.dirname(DB_PATH), { recursive: true });
-    await fs.writeFile(DB_PATH, JSON.stringify(data, null, 2), "utf-8");
+    const saved = await saveDb(data, true);
+    if (!saved) {
+      return {
+        success: false,
+        error: "Firebase Admin could not persist the admin changes. Check the service account and database URL.",
+      };
+    }
     return { success: true };
   } catch (error) {
     console.error("Error writing database:", error);
     return { success: false, error: "Failed to write data to database" };
+  }
+}
+
+export async function saveEventAction(event: EventItem): Promise<{
+  success: boolean;
+  event?: EventItem;
+  error?: string;
+}> {
+  try {
+    if (!(await checkAuth())) {
+      return { success: false, error: "Unauthorized access" };
+    }
+    if (!isFirebaseAdminConfigured()) {
+      return {
+        success: false,
+        error: "Firebase Admin credentials are missing. Configure FIREBASE_ADMIN_CLIENT_EMAIL and FIREBASE_ADMIN_PRIVATE_KEY.",
+      };
+    }
+    if (!event.title.trim() || !event.desc.trim()) {
+      return { success: false, error: "Event title and description are required." };
+    }
+
+    const db = await getDb();
+    const isNewEvent = !event.id;
+    const savedEvent = {
+      ...event,
+      id: isNewEvent ? `evt-${Date.now()}` : event.id,
+    };
+    const eventIndex = db.events.findIndex((currentEvent) => currentEvent.id === savedEvent.id);
+    let updatedEvents: EventItem[];
+
+    if (isNewEvent) {
+      updatedEvents = [...db.events, savedEvent];
+    } else if (eventIndex === -1) {
+      return { success: false, error: "This event no longer exists. Refresh and try again." };
+    } else {
+      updatedEvents = db.events.map((currentEvent) =>
+        currentEvent.id === savedEvent.id ? savedEvent : currentEvent
+      );
+    }
+
+    const saved = await saveDb({ ...db, events: updatedEvents }, true);
+    if (!saved) {
+      return {
+        success: false,
+        error: "Firebase Admin could not persist the event. Check the service account and database URL.",
+      };
+    }
+
+    return { success: true, event: savedEvent };
+  } catch (error) {
+    console.error("Error saving event:", error);
+    return { success: false, error: "Failed to save event data." };
   }
 }
 
@@ -570,6 +735,21 @@ export async function logoutAction(): Promise<{ success: boolean }> {
   return { success: true };
 }
 
+// Cloud status check action
+export async function getCloudStatusAction(): Promise<{
+  cloudinaryConfigured: boolean;
+  firebaseAdminConfigured: boolean;
+}> {
+  return {
+    cloudinaryConfigured: Boolean(
+      process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+    ),
+    firebaseAdminConfigured: isFirebaseAdminConfigured(),
+  };
+}
+
 // Admin photo upload action
 export async function uploadPhotoAction(formData: FormData): Promise<{ success: boolean; url?: string; error?: string }> {
   const isAuthenticated = await checkAuth();
@@ -577,38 +757,71 @@ export async function uploadPhotoAction(formData: FormData): Promise<{ success: 
     return { success: false, error: "Unauthorized access" };
   }
 
-  const file = formData.get("file") as File;
-  if (!file) {
+  const fileValue = formData.get("file");
+  if (!(fileValue instanceof File)) {
     return { success: false, error: "No file provided" };
   }
+  const file = fileValue;
 
   // Verify file is an image
   if (!file.type.startsWith("image/")) {
     return { success: false, error: "Uploaded file must be an image" };
   }
 
-  try {
-    // Ensure uploads directory exists
-    await fs.mkdir(UPLOADS_DIR, { recursive: true });
-
-    // Generate unique file name
-    const timestamp = Date.now();
-    const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-    const filename = `${timestamp}_${safeName}`;
-    const filePath = path.join(UPLOADS_DIR, filename);
-
-    // Write file to disk
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    await fs.writeFile(filePath, buffer);
-
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+  const apiKey = process.env.CLOUDINARY_API_KEY;
+  const apiSecret = process.env.CLOUDINARY_API_SECRET;
+  if (!cloudName || !apiKey || !apiSecret) {
     return {
-      success: true,
-      url: `/uploads/${filename}`,
+      success: false,
+      error: "Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.",
     };
+  }
+  if (!/^[a-zA-Z0-9_-]+$/.test(cloudName)) {
+    return { success: false, error: "CLOUDINARY_CLOUD_NAME is invalid." };
+  }
+
+  const folder = formData.get("folder") === "events" ? "kohinoor/events" : "kohinoor/admin";
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const signature = createHash("sha1")
+    .update(`folder=${folder}&timestamp=${timestamp}${apiSecret}`)
+    .digest("hex");
+
+  try {
+    const uploadData = new FormData();
+    uploadData.append("file", file);
+    uploadData.append("api_key", apiKey);
+    uploadData.append("timestamp", timestamp);
+    uploadData.append("folder", folder);
+    uploadData.append("signature", signature);
+
+    const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+      method: "POST",
+      body: uploadData,
+      cache: "no-store",
+    });
+    const result = await response.json() as {
+      secure_url?: string;
+      error?: { message?: string };
+    };
+
+    if (!response.ok) {
+      const error = result.error?.message || `Cloudinary upload failed with status ${response.status}.`;
+      console.error("[CLOUDINARY UPLOAD FAILED]:", error);
+      return { success: false, error };
+    }
+    if (typeof result.secure_url !== "string") {
+      console.error("[CLOUDINARY UPLOAD FAILED]: Missing secure URL in response.");
+      return { success: false, error: "Cloudinary did not return an image URL." };
+    }
+
+    return { success: true, url: result.secure_url };
   } catch (error) {
-    console.error("Error during file upload:", error);
-    return { success: false, error: "Failed to save uploaded file" };
+    console.error("[CLOUDINARY UPLOAD ERROR]:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to upload image to Cloudinary.",
+    };
   }
 }
 
@@ -626,7 +839,7 @@ export async function bookAppointmentAction(booking: Omit<BookingItem, "id" | "c
     }
     db.bookings.push(newBooking);
     
-    await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
+    await saveDb(db);
     
     const doctor = db.doctors?.find(d => d.id === booking.doctorId);
     const doctorEmail = doctor ? doctor.email : "clinic@kohinoorcommercial2.in";
@@ -650,36 +863,570 @@ export async function bookAppointmentAction(booking: Omit<BookingItem, "id" | "c
 }
 
 // Plant purchase server action
-export async function buyPlantAction(order: Omit<PlantOrder, "id" | "createdAt" | "status">): Promise<{ success: boolean; orderId?: string; error?: string }> {
-  const db = await getDb();
-  if (!db.nursery) return { success: false, error: "Nursery module is not initialized." };
-  const plant = db.nursery.plants.find(p => p.id === order.plantId);
-  if (!plant) return { success: false, error: "Plant not found in our catalog." };
-  if (plant.quantity < order.quantity) return { success: false, error: `Insufficient stock. Only ${plant.quantity} items available.` };
-  plant.quantity -= order.quantity;
-  const orderId = `ord-${Date.now()}`;
-  db.nursery.orders.push({ ...order, id: orderId, status: "pending", createdAt: new Date().toISOString() });
-  await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
-  return { success: true, orderId };
+export async function buyPlantAction(order: Omit<PlantOrder, "id" | "createdAt" | "status">): Promise<{ success: boolean; orderId?: string; receiptId?: string; whatsAppSentStatus?: string; emailSentStatus?: string; pdfUrl?: string; error?: string }> {
+  try {
+    const db = await getDb();
+    if (!db.nursery) {
+      return { success: false, error: "Nursery module is not initialized." };
+    }
+
+    const plantIndex = db.nursery.plants.findIndex(p => p.id === order.plantId);
+    if (plantIndex === -1) {
+      return { success: false, error: "Plant not found in our catalog." };
+    }
+
+    const plant = db.nursery.plants[plantIndex];
+    if (plant.quantity < order.quantity) {
+      return { success: false, error: `Insufficient stock. Only ${plant.quantity} items available.` };
+    }
+
+    // Decrement stock
+    plant.quantity -= order.quantity;
+
+    // Create order item
+    const orderId = `ord-${Date.now()}`;
+    const receiptId = `REC-${Date.now()}`;
+
+    const newOrder: PlantOrder = {
+      ...order,
+      deliveryMethod: "pickup", // Hardcoded to pickup
+      officeUnit: undefined,
+      id: orderId,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      receiptId: receiptId,
+    };
+
+    if (!db.nursery.orders) {
+      db.nursery.orders = [];
+    }
+    db.nursery.orders.push(newOrder);
+
+    // Generate E-Receipt
+    const newReceipt: any = {
+      id: receiptId,
+      orderId: orderId,
+      serviceType: "Nursery",
+      date: newOrder.createdAt,
+      customerName: order.userName,
+      customerPhone: order.userPhone,
+      customerEmail: order.userEmail,
+      items: [
+        {
+          itemId: order.plantId,
+          name: order.plantName,
+          price: plant.price,
+          quantity: order.quantity
+        }
+      ],
+      totalAmountPaid: order.totalPrice,
+      paymentStatus: "completed",
+      paymentMethod: "Card / Online",
+      whatsAppSentStatus: "pending",
+      whatsAppDeliveryLogs: []
+    };
+
+    // Generate PDF Receipt
+    let pdfBuffer: Buffer | null = null;
+    let pdfUrl = "";
+    try {
+      pdfBuffer = await generateReceiptPdfBuffer(newReceipt as any);
+      
+      // Save it to disk for static public receipt access (fallback to dynamic route on serverless)
+      try {
+        const receiptsDir = path.join(process.cwd(), "public", "uploads", "receipts");
+        await fs.mkdir(receiptsDir, { recursive: true });
+        const filename = `Kohinoor_Receipt_${newReceipt.id}.pdf`;
+        const filePath = path.join(receiptsDir, filename);
+        await fs.writeFile(filePath, pdfBuffer);
+        pdfUrl = `/uploads/receipts/${filename}`;
+      } catch {
+        pdfUrl = `/api/receipts/${newReceipt.id}/pdf`;
+      }
+      newReceipt.pdfUrl = pdfUrl;
+    } catch (pdfErr) {
+      console.error("[PDF GENERATION ERROR] Failed to generate e-receipt PDF:", pdfErr);
+    }
+
+    // Determine host and absolute URL
+    let absolutePdfUrl = "";
+    if (pdfUrl) {
+      let host = "localhost:3000";
+      try {
+        host = (await headers()).get("host") || "localhost:3000";
+      } catch (e) {
+        // Fallback
+      }
+      const protocol = host.includes("localhost") || host.includes("127.0.0.1") ? "http" : "https";
+      absolutePdfUrl = `${protocol}://${host}${pdfUrl}`;
+    }
+
+    // Dispatch Receipt Email with the generated PDF Buffer
+    if (pdfBuffer && order.userEmail) {
+      const emailRes = await sendReceiptEmail(newReceipt as any, pdfBuffer, order.userEmail);
+      newReceipt.emailSentStatus = emailRes.success ? "sent" : "failed";
+      const emailLog = {
+        timestamp: new Date().toISOString(),
+        status: emailRes.success ? ("success" as const) : ("failure" as const),
+        error: emailRes.error
+      };
+      newReceipt.emailDeliveryLogs = [emailLog];
+      if (emailRes.success) {
+        newReceipt.emailSentTimestamp = emailLog.timestamp;
+      }
+    } else {
+      newReceipt.emailSentStatus = "failed";
+      newReceipt.emailDeliveryLogs = [{
+        timestamp: new Date().toISOString(),
+        status: "failure" as const,
+        error: !pdfBuffer ? "PDF buffer was not generated" : "No customer email provided"
+      }];
+    }
+
+    // Trigger official WhatsApp Document delivery
+    const waRes = await sendWhatsAppReceipt(newReceipt as any, order.userPhone);
+    
+    // Log Delivery
+    const logEntry = {
+      timestamp: new Date().toISOString(),
+      status: waRes.success ? ("success" as const) : ("failure" as const),
+      error: waRes.error
+    };
+    newReceipt.whatsAppDeliveryLogs = [logEntry];
+    newReceipt.whatsAppSentStatus = waRes.success ? "sent" : "failed";
+    newReceipt.whatsAppSentTimestamp = logEntry.timestamp;
+    newReceipt.whatsAppMessageId = waRes.messageId;
+
+    if (!db.receipts) {
+      db.receipts = [];
+    }
+    db.receipts.push(newReceipt);
+
+    // Save database
+    await saveDb(db);
+
+    // Trigger WhatsApp notification to the Seller (Nursery Contact)
+    try {
+      const sellerPhone = db.nursery.contact || "+91 9372025677";
+      const sellerMessage = `*Kohinoor Nursery - New Order Received* 🌿
+
+Dear Seller,
+
+A new plant order has been placed successfully.
+
+*Order Details:*
+• *Receipt Number:* ${receiptId}
+• *Order ID:* ${orderId}
+• *Plant Name:* ${order.plantName}
+• *Quantity:* ${order.quantity}
+• *Total Amount Paid:* ₹${order.totalPrice}
+
+*Buyer Details:*
+• *Name:* ${order.userName}
+• *Phone:* ${order.userPhone}
+• *Email:* ${order.userEmail || "N/A"}
+
+Please prepare the order for pickup. The customer will bring their receipt confirmation.
+
+---
+_Kohinoor Facilities Automation_`;
+
+      await sendWhatsAppMessage(sellerPhone, sellerMessage);
+    } catch (waErr) {
+      console.error("[SELLER NOTIFICATION ERROR] Failed to send WhatsApp notification to seller:", waErr);
+    }
+
+    // Trigger Email notification to the Seller (Nursery Manager)
+    try {
+      await sendSellerOrderNotification({
+        id: orderId,
+        receiptId: receiptId,
+        plantName: order.plantName,
+        quantity: order.quantity,
+        totalPrice: order.totalPrice,
+        userName: order.userName,
+        userPhone: order.userPhone,
+        userEmail: order.userEmail
+      }, "nursery@kohinoorcommercial2.in");
+    } catch (mailErr) {
+      console.error("[SELLER NOTIFICATION ERROR] Failed to send Email notification to seller:", mailErr);
+    }
+
+    // Asynchronously trigger background retry worker for any failed receipts
+    Promise.resolve().then(() => retryFailedWhatsAppSends());
+
+    // Simulate sending email to nursery manager, both building managers & purchaser
+    console.log(`\n========================================`);
+    console.log(`[EMAIL DISPATCH] Nursery Order Received`);
+    console.log(`To Nursery Manager: nursery@kohinoorcommercial2.in`);
+    console.log(`To Property Manager: Devendra Sali <devendra.sali@kohinoorcommercial2.in>`);
+    console.log(`To Security Manager: Roshan Patil <roshan.patil@kohinoorcommercial2.in>`);
+    console.log(`Cc Purchaser: ${order.userName} <${order.userEmail}>`);
+    console.log(`Subject: New Plant Purchase Confirmation - Order #${newOrder.id}`);
+    console.log(`Body:\nDear Nursery Team and Managers,\n\nA new plant purchase order has been submitted.\n\nOrder Details:\n- Order ID: ${newOrder.id}\n- Plant Name: ${newOrder.plantName}\n- Quantity: ${newOrder.quantity}\n- Total Price: ₹${newOrder.totalPrice}\n- Purchaser: ${order.userName}\n- Contact: ${order.userPhone}\n- Email: ${order.userEmail}\n- Delivery Method: Self-Pickup\n\nPlease prepare the order for handoff.\n\nBest Regards,\nKohinoor Facility Hub`);
+    console.log(`========================================\n`);
+
+    // Keep console log simulation for visibility
+    console.log(`\n========================================`);
+    console.log(`[WHATSAPP DISPATCH] Outgoing PDF receipt WhatsApp message triggered to ${order.userPhone}`);
+    console.log(`PDF URL: ${newReceipt.pdfUrl}`);
+    console.log(`========================================\n`);
+
+    return { success: true, orderId, receiptId, whatsAppSentStatus: newReceipt.whatsAppSentStatus, emailSentStatus: newReceipt.emailSentStatus, pdfUrl: newReceipt.pdfUrl };
+  } catch (error) {
+    console.error("Error creating nursery purchase order:", error);
+    return { success: false, error: "Failed to process plant purchase" };
+  }
 }
 
 // Cafeteria purchase server action
-export async function buyCafeteriaAction(order: Omit<CafeOrder, "id" | "createdAt" | "status">): Promise<{ success: boolean; orderId?: string; error?: string }> {
-  const db = await getDb();
-  if (!db.cafeteria) return { success: false, error: "Cafeteria module is not initialized." };
-  for (const orderItem of order.items) {
-    const item = db.cafeteria.menu.find(m => m.id === orderItem.itemId);
-    if (!item) return { success: false, error: `Menu item ${orderItem.name} not found.` };
-    if (item.quantity < orderItem.quantity) return { success: false, error: `Insufficient stock for ${orderItem.name}.` };
+export async function buyCafeteriaAction(order: Omit<CafeOrder, "id" | "createdAt" | "status">): Promise<{ success: boolean; orderId?: string; receiptId?: string; whatsAppSentStatus?: string; emailSentStatus?: string; pdfUrl?: string; error?: string }> {
+  try {
+    const db = await getDb();
+    if (!db.cafeteria) {
+      return { success: false, error: "Cafeteria module is not initialized." };
+    }
+
+    // Validate and decrement stock for each item ordered
+    for (const orderItem of order.items) {
+      const menuItemIndex = db.cafeteria.menu.findIndex(item => item.id === orderItem.itemId);
+      if (menuItemIndex === -1) {
+        return { success: false, error: `Menu item ${orderItem.name} not found.` };
+      }
+      const menuItem = db.cafeteria.menu[menuItemIndex];
+      if (menuItem.quantity < orderItem.quantity) {
+        return { success: false, error: `Insufficient stock for ${orderItem.name}. Only ${menuItem.quantity} items available.` };
+      }
+      menuItem.quantity -= orderItem.quantity;
+    }
+
+    const orderId = `cafe-${Date.now()}`;
+    const receiptId = `REC-${Date.now()}`;
+
+    const newOrder: CafeOrder = {
+      ...order,
+      id: orderId,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      receiptId: receiptId
+    };
+
+    if (!db.cafeteria.orders) {
+      db.cafeteria.orders = [];
+    }
+    db.cafeteria.orders.push(newOrder);
+
+    // Generate E-Receipt
+    const newReceipt: any = {
+      id: receiptId,
+      orderId: orderId,
+      serviceType: "Cafeteria",
+      date: newOrder.createdAt,
+      customerName: order.userName,
+      customerPhone: order.userPhone,
+      customerEmail: order.userEmail,
+      items: order.items.map(item => ({
+        itemId: item.itemId,
+        name: item.name,
+        price: item.price,
+        quantity: item.quantity
+      })),
+      totalAmountPaid: order.totalPrice,
+      paymentStatus: "completed",
+      paymentMethod: "Card / Online",
+      whatsAppSentStatus: "pending",
+      whatsAppDeliveryLogs: []
+    };
+
+    // Generate PDF Receipt
+    let pdfBuffer: Buffer | null = null;
+    let pdfUrl = "";
+    try {
+      pdfBuffer = await generateReceiptPdfBuffer(newReceipt as any);
+      
+      // Save it to disk for static public receipt access (fallback to dynamic route on serverless)
+      try {
+        const receiptsDir = path.join(process.cwd(), "public", "uploads", "receipts");
+        await fs.mkdir(receiptsDir, { recursive: true });
+        const filename = `Kohinoor_Receipt_${newReceipt.id}.pdf`;
+        const filePath = path.join(receiptsDir, filename);
+        await fs.writeFile(filePath, pdfBuffer);
+        pdfUrl = `/uploads/receipts/${filename}`;
+      } catch {
+        pdfUrl = `/api/receipts/${newReceipt.id}/pdf`;
+      }
+      newReceipt.pdfUrl = pdfUrl;
+    } catch (pdfErr) {
+      console.error("[PDF GENERATION ERROR] Failed to generate e-receipt PDF:", pdfErr);
+    }
+
+    // Determine host and absolute URL
+    let absolutePdfUrl = "";
+    if (pdfUrl) {
+      let host = "localhost:3000";
+      try {
+        host = (await headers()).get("host") || "localhost:3000";
+      } catch (e) {
+        // Fallback
+      }
+      const protocol = host.includes("localhost") || host.includes("127.0.0.1") ? "http" : "https";
+      absolutePdfUrl = `${protocol}://${host}${pdfUrl}`;
+    }
+
+    // Dispatch Receipt Email with the generated PDF Buffer
+    if (pdfBuffer && order.userEmail) {
+      const emailRes = await sendReceiptEmail(newReceipt as any, pdfBuffer, order.userEmail);
+      newReceipt.emailSentStatus = emailRes.success ? "sent" : "failed";
+      const emailLog = {
+        timestamp: new Date().toISOString(),
+        status: emailRes.success ? ("success" as const) : ("failure" as const),
+        error: emailRes.error
+      };
+      newReceipt.emailDeliveryLogs = [emailLog];
+      if (emailRes.success) {
+        newReceipt.emailSentTimestamp = emailLog.timestamp;
+      }
+    } else {
+      newReceipt.emailSentStatus = "failed";
+      newReceipt.emailDeliveryLogs = [{
+        timestamp: new Date().toISOString(),
+        status: "failure" as const,
+        error: !pdfBuffer ? "PDF buffer was not generated" : "No customer email provided"
+      }];
+    }
+
+    // Trigger official WhatsApp Document delivery
+    const waRes = await sendWhatsAppReceipt(newReceipt as any, order.userPhone);
+    
+    // Log Customer Delivery
+    const customerLogEntry = {
+      timestamp: new Date().toISOString(),
+      status: waRes.success ? ("success" as const) : ("failure" as const),
+      error: waRes.error
+    };
+    newReceipt.whatsAppDeliveryLogs = [customerLogEntry];
+    newReceipt.whatsAppSentStatus = waRes.success ? "sent" : "failed";
+    newReceipt.whatsAppSentTimestamp = customerLogEntry.timestamp;
+    newReceipt.whatsAppMessageId = waRes.messageId;
+
+    if (!db.receipts) {
+      db.receipts = [];
+    }
+    db.receipts.push(newReceipt);
+
+    // Save database
+    await saveDb(db);
+
+    // Asynchronously trigger background retry worker for any failed receipts
+    Promise.resolve().then(() => retryFailedWhatsAppSends());
+
+    // Simulate sending email to Cafeteria Manager, both building managers & Purchaser
+    console.log(`\n========================================`);
+    console.log(`[EMAIL DISPATCH] Cafeteria Order Received`);
+    console.log(`To Cafeteria Manager: cafeteria@kohinoorcommercial2.in`);
+    console.log(`To Property Manager: Devendra Sali <devendra.sali@kohinoorcommercial2.in>`);
+    console.log(`To Security Manager: Roshan Patil <roshan.patil@kohinoorcommercial2.in>`);
+    console.log(`Cc Purchaser: ${order.userName} <${order.userEmail}>`);
+    console.log(`Subject: New Cafeteria Order Confirmation - Order #${newOrder.id}`);
+    console.log(`Body:\nDear Cafeteria Team and Managers,\n\nA new food & beverage order has been submitted.\n\nOrder Details:\n- Order ID: ${newOrder.id}\n- Purchaser: ${order.userName}\n- Contact: ${order.userPhone}\n- Email: ${order.userEmail}\n- Total Price: ₹${newOrder.totalPrice}\n\nItems Ordered:\n${order.items.map(item => `- ${item.name} x ${item.quantity} (₹${item.price * item.quantity})`).join('\n')}\n\nPlease prepare the order for self-pickup.\n\nBest Regards,\nKohinoor Facility Hub`);
+    console.log(`========================================\n`);
+
+    // Console log for server-side visibility
+    console.log(`\n========================================`);
+    console.log(`[WHATSAPP DISPATCH] Outgoing PDF receipt WhatsApp message triggered to ${order.userPhone}`);
+    console.log(`PDF URL: ${newReceipt.pdfUrl}`);
+    console.log(`========================================\n`);
+
+    return { success: true, orderId, receiptId, whatsAppSentStatus: newReceipt.whatsAppSentStatus, emailSentStatus: newReceipt.emailSentStatus, pdfUrl: newReceipt.pdfUrl };
+  } catch (error) {
+    console.error("Error creating cafeteria order:", error);
+    return { success: false, error: "Failed to process cafeteria order" };
   }
-  for (const orderItem of order.items) {
-    const item = db.cafeteria.menu.find(m => m.id === orderItem.itemId)!;
-    item.quantity -= orderItem.quantity;
+}
+
+// Resend receipt action (redirects to resendEmailReceiptAction since WhatsApp is disabled)
+export async function resendReceiptAction(receiptId: string): Promise<{ success: boolean; error?: string }> {
+  return resendEmailReceiptAction(receiptId);
+}
+
+/**
+ * Background worker to automatically retry failed or pending Email receipt sends.
+ */
+export async function retryFailedWhatsAppSends(): Promise<void> {
+  try {
+    const db = await getDb();
+    if (!db.orders || !db.receiptLogs) return;
+
+    let updatedAny = false;
+
+    // Filter receipt logs that are failed or pending
+    const failedLogs = db.receiptLogs.filter(
+      l => l.emailStatus === "failed" || l.emailStatus === "pending"
+    );
+
+    if (failedLogs.length > 0) {
+      console.log(`[AUTO-RETRY WORKER] Found ${failedLogs.length} failed/pending Email receipt deliveries. Attempting automatic retries...`);
+      for (const log of failedLogs) {
+        const order = db.orders.find(o => o.receiptNumber === log.receiptId);
+        if (!order || !order.customerEmail) continue;
+
+        try {
+          const pdfBuffer = await generateReceiptPdfBuffer(order);
+          const emailRes = await sendReceiptEmail(order, pdfBuffer, order.customerEmail);
+
+          log.emailStatus = emailRes.success ? "sent" : "failed";
+          log.resendCount += 1;
+          if (emailRes.success) {
+            log.emailSentAt = new Date().toISOString();
+            console.log(`[AUTO-RETRY WORKER SUCCESS] Auto-sent Email receipt ${order.receiptNumber} successfully.`);
+          } else {
+            console.warn(`[AUTO-RETRY WORKER FAILURE] Failed to auto-send Email receipt ${order.receiptNumber}: ${emailRes.error}`);
+          }
+
+          // Also update legacy receipt status if present
+          const legacyReceipt = db.receipts?.find(r => r.id === log.receiptId);
+          if (legacyReceipt) {
+            legacyReceipt.emailSentStatus = emailRes.success ? "sent" : "failed";
+            legacyReceipt.emailSentTimestamp = log.emailSentAt || undefined;
+          }
+
+          updatedAny = true;
+        } catch (emailErr: any) {
+          console.error(`[AUTO-RETRY WORKER] Failed to generate PDF or send email for receipt ${log.receiptId}:`, emailErr);
+          log.emailStatus = "failed";
+          log.resendCount += 1;
+          updatedAny = true;
+        }
+      }
+    }
+
+    if (updatedAny) {
+      await saveDb(db);
+    }
+  } catch (err) {
+    console.error(`[AUTO-RETRY WORKER ERROR] Unexpected error in retry background job:`, err);
   }
-  const orderId = `cafe-${Date.now()}`;
-  db.cafeteria.orders.push({ ...order, id: orderId, status: "pending", createdAt: new Date().toISOString() });
-  await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
-  return { success: true, orderId };
+}
+
+/**
+ * Resends the PDF receipt to the customer's email.
+ */
+export async function resendEmailReceiptAction(receiptNumber: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const db = await getDb();
+    if (!db.orders) db.orders = [];
+    if (!db.receiptLogs) db.receiptLogs = [];
+
+    const order = db.orders.find(o => o.receiptNumber === receiptNumber);
+    if (!order) {
+      return { success: false, error: "Receipt not found." };
+    }
+
+    if (!order.customerEmail) {
+      return { success: false, error: "No email address found for this receipt. Cannot send email." };
+    }
+
+    // Generate in-memory PDF buffer dynamically on request
+    let pdfBuffer: Buffer;
+    try {
+      pdfBuffer = await generateReceiptPdfBuffer(order);
+    } catch (pdfErr: any) {
+      console.error("[PDF GENERATION ERROR] Failed to generate e-receipt PDF during email resend:", pdfErr);
+      return { success: false, error: `Failed to generate PDF receipt: ${pdfErr.message || pdfErr}` };
+    }
+
+    // Call sendReceiptEmail
+    const emailRes = await sendReceiptEmail(order, pdfBuffer, order.customerEmail);
+
+    // Update log
+    let log = db.receiptLogs.find(l => l.receiptId === receiptNumber);
+    if (!log) {
+      log = {
+        receiptId: receiptNumber,
+        orderId: order.orderId,
+        emailStatus: "pending",
+        emailSentAt: null,
+        resendCount: 0,
+      };
+      db.receiptLogs.push(log);
+    }
+
+    log.emailStatus = emailRes.success ? "sent" : "failed";
+    log.resendCount += 1;
+    if (emailRes.success) {
+      log.emailSentAt = new Date().toISOString();
+    }
+
+    // Also update legacy receipt status if present
+    const legacyReceipt = db.receipts?.find(r => r.id === receiptNumber);
+    if (legacyReceipt) {
+      legacyReceipt.emailSentStatus = emailRes.success ? "sent" : "failed";
+      legacyReceipt.emailSentTimestamp = log.emailSentAt || undefined;
+    }
+
+    // Save database
+    await saveDb(db);
+
+    if (!emailRes.success) {
+      return { success: false, error: emailRes.error || "Failed to deliver email." };
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    console.error("Error resending email receipt:", err);
+    return { success: false, error: err.message || "Server error occurred while resending email." };
+  }
+}
+
+/**
+ * Resends the receipt to the customer's WhatsApp.
+ */
+export async function resendWhatsAppReceiptAction(receiptNumber: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const db = await getDb();
+    if (!db.orders) db.orders = [];
+
+    const order = db.orders.find(o => o.receiptNumber === receiptNumber);
+    if (!order) {
+      return { success: false, error: "Receipt not found." };
+    }
+
+    if (!order.customerPhone) {
+      return { success: false, error: "No phone number found for this receipt. Cannot send WhatsApp." };
+    }
+
+    // Call sendWhatsAppReceipt utility
+    const waRes = await sendWhatsAppReceipt(order, order.customerPhone);
+
+    // Update log in legacy receipts
+    const legacyReceipt = db.receipts?.find(r => r.id === receiptNumber);
+    if (legacyReceipt) {
+      legacyReceipt.whatsAppSentStatus = waRes.success ? "sent" : "failed";
+      legacyReceipt.whatsAppSentTimestamp = new Date().toISOString();
+      if (!legacyReceipt.whatsAppDeliveryLogs) {
+        legacyReceipt.whatsAppDeliveryLogs = [];
+      }
+      legacyReceipt.whatsAppDeliveryLogs.push({
+        timestamp: new Date().toISOString(),
+        status: waRes.success ? "success" : "failure",
+        error: waRes.error,
+        messageId: waRes.messageId
+      });
+      legacyReceipt.whatsAppMessageId = waRes.messageId;
+    }
+
+    // Save database
+    await saveDb(db);
+
+    if (!waRes.success) {
+      return { success: false, error: waRes.error || "Failed to deliver WhatsApp message." };
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    console.error("Error resending WhatsApp receipt:", err);
+    return { success: false, error: err.message || "Server error occurred while resending WhatsApp receipt." };
+  }
 }
 
 export async function generateUniqueReceiptNumber(serviceType: "Nursery" | "Cafeteria"): Promise<string> {
@@ -794,9 +1541,145 @@ export async function verifyRazorpayPaymentAction({
       orderStatus: "placed",
     };
     db.orders.push(newOrder);
-    await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
 
-    return { success: true, orderId: newOrder.orderId, receiptNumber };
+    // Create initial receipt log
+    if (!db.receiptLogs) db.receiptLogs = [];
+    const newLog: ReceiptLog = {
+      receiptId: receiptNumber,
+      orderId: razorpay_order_id,
+      emailStatus: "pending",
+      emailSentAt: null,
+      resendCount: 0,
+    };
+    db.receiptLogs.push(newLog);
+
+    // Also populate legacy receipts array to keep the original /receipts/[id] page working if accessed
+    if (!db.receipts) db.receipts = [];
+    const legacyReceipt: Receipt = {
+      id: receiptNumber,
+      orderId: razorpay_order_id,
+      serviceType: checkoutData.serviceType,
+      date: newOrder.createdAt,
+      customerName: checkoutData.customerName,
+      customerPhone: checkoutData.customerPhone,
+      customerEmail: checkoutData.customerEmail,
+      items: checkoutData.items,
+      totalAmountPaid: checkoutData.amount,
+      paymentStatus: "completed",
+      paymentMethod: checkoutData.paymentMethod || "Card / Online",
+      whatsAppSentStatus: "pending",
+      whatsAppDeliveryLogs: []
+    };
+    db.receipts.push(legacyReceipt);
+
+    // Write database
+    await saveDb(db);
+
+    // 7. Dynamic PDF & Email Delivery
+    try {
+      const pdfBuffer = await generateReceiptPdfBuffer(newOrder);
+      const emailRes = await sendReceiptEmail(newOrder, pdfBuffer, checkoutData.customerEmail);
+
+      // Re-read db to update email log safely
+      const latestDb = await getDb();
+      const logToUpdate = latestDb.receiptLogs?.find(l => l.receiptId === receiptNumber);
+      if (logToUpdate) {
+        logToUpdate.emailStatus = emailRes.success ? "sent" : "failed";
+        if (emailRes.success) {
+          logToUpdate.emailSentAt = new Date().toISOString();
+        }
+        
+        // Also update legacy receipt status
+        const legacyToUpdate = latestDb.receipts?.find(r => r.id === receiptNumber);
+        if (legacyToUpdate) {
+          legacyToUpdate.emailSentStatus = emailRes.success ? "sent" : "failed";
+          legacyToUpdate.emailSentTimestamp = logToUpdate.emailSentAt || undefined;
+        }
+
+        await saveDb(latestDb);
+      }
+    } catch (deliveryErr) {
+      console.error("[DELIVERY ERROR] Failed to send receipt email after payment success:", deliveryErr);
+    }
+
+    // 7.5. Dynamic WhatsApp Delivery
+    try {
+      const waRes = await sendWhatsAppReceipt(newOrder, checkoutData.customerPhone);
+      const latestDb = await getDb();
+      const legacyToUpdate = latestDb.receipts?.find(r => r.id === receiptNumber);
+      if (legacyToUpdate) {
+        legacyToUpdate.whatsAppSentStatus = waRes.success ? "sent" : "failed";
+        legacyToUpdate.whatsAppSentTimestamp = new Date().toISOString();
+        if (!legacyToUpdate.whatsAppDeliveryLogs) {
+          legacyToUpdate.whatsAppDeliveryLogs = [];
+        }
+        legacyToUpdate.whatsAppDeliveryLogs.push({
+          timestamp: new Date().toISOString(),
+          status: waRes.success ? "success" : "failure",
+          error: waRes.error,
+          messageId: waRes.messageId
+        });
+        legacyToUpdate.whatsAppMessageId = waRes.messageId;
+        await saveDb(latestDb);
+      }
+    } catch (waErr) {
+      console.error("[DELIVERY ERROR] Failed to send receipt WhatsApp after payment success:", waErr);
+    }
+
+    // 7.6. WhatsApp Notification to Seller (if Nursery order)
+    if (checkoutData.serviceType === "Nursery") {
+      try {
+        const latestDb = await getDb();
+        const sellerPhone = latestDb.nursery?.contact || "+91 9372025677";
+        
+        // Build items list text
+        const itemsText = newOrder.items
+          .map((item) => `• ${item.name} x ${item.quantity} (₹${item.price * item.quantity})`)
+          .join("\n");
+
+        const sellerMessage = `*Kohinoor Nursery - New Order Received* 🌿
+
+Dear Seller,
+
+A new plant order has been placed and paid successfully.
+
+*Order Details:*
+• *Receipt Number:* ${receiptNumber}
+• *Order ID:* ${razorpay_order_id}
+• *Payment ID:* ${razorpay_payment_id}
+• *Total Amount Paid:* ₹${checkoutData.amount}
+
+*Items:*
+${itemsText}
+
+*Buyer Details:*
+• *Name:* ${checkoutData.customerName}
+• *Phone:* ${checkoutData.customerPhone}
+• *Email:* ${checkoutData.customerEmail || "N/A"}
+
+Please prepare the order for pickup. The customer will bring their receipt.
+
+---
+_Kohinoor Facilities Automation_`;
+
+        await sendWhatsAppMessage(sellerPhone, sellerMessage);
+      } catch (sellerWaErr) {
+        console.error("[DELIVERY ERROR] Failed to send WhatsApp notification to seller after payment success:", sellerWaErr);
+      }
+    }
+
+    // 8. Place ownership cookie inside the browser
+    const cookieStore = await cookies();
+    cookieStore.set({
+      name: `receipt_token_${receiptNumber}`,
+      value: `authorized_access_${razorpay_payment_id}`,
+      httpOnly: true,
+      maxAge: 60 * 60 * 24 * 30, // 30 days
+      path: "/",
+      sameSite: "strict",
+    });
+
+    return { success: true, receiptNumber };
   } catch (err: any) {
     console.error("[PAYMENT VERIFICATION ERROR] Failed:", err);
     return { success: false, error: err.message || "An unexpected error occurred during verification." };
@@ -845,7 +1728,7 @@ export async function updateOrderStatusAction(
     }
 
     // 3. Save database
-    await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
+    await saveDb(db);
 
     // Simulate sending status update message to managers and customer
     console.log(`\n========================================`);
