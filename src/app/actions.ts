@@ -495,7 +495,13 @@ async function readFullDatabase(): Promise<DatabaseSchema> {
       }
     } catch (error) {
       console.error("[FIREBASE ADMIN READ FAILED]:", error);
-      throw new Error("Failed to read the database from Firebase Admin.");
+      const hasInvalidPrivateKey =
+        error instanceof Error && /private key/i.test(error.message);
+      throw new Error(
+        hasInvalidPrivateKey
+          ? "Firebase Admin private key is invalid. Set FIREBASE_ADMIN_PRIVATE_KEY to the raw PEM key without surrounding quotes, using real line breaks or escaped \\n."
+          : "Failed to read the database from Firebase Admin."
+      );
     }
   }
 

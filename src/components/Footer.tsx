@@ -1,12 +1,30 @@
-import React from "react";
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Mail, MapPin, Globe, Building2 } from "lucide-react";
 import { getPublicDb } from "@/app/actions";
+import type { ContactsData } from "@/app/actions";
 
-export default async function Footer() {
-  const db = await getPublicDb();
-  const contacts = db.contacts;
-  const managerEmails = Array.from(new Set(contacts.managers.map(m => m.email)));
+export default function Footer() {
+  const [contacts, setContacts] = useState<ContactsData | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getPublicDb()
+      .then((db) => {
+        if (active) setContacts(db.contacts);
+      })
+      .catch((error) => {
+        console.error("Failed to load footer contacts:", error);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const managerEmails = Array.from(new Set((contacts?.managers || []).map((manager) => manager.email)));
   return (
     <footer className="relative border-t border-slate-800 bg-[#0F172A] pt-12 pb-8 overflow-hidden text-slate-400">
 
@@ -92,7 +110,7 @@ export default async function Footer() {
               <li className="flex items-start gap-3">
                 <MapPin className="w-4.5 h-4.5 text-sky-400 shrink-0 mt-0.5" />
                 <a
-                  href={contacts.siteAddressMapLink}
+                  href={contacts?.siteAddressMapLink || "#"}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="leading-relaxed hover:text-sky-400 transition-colors whitespace-pre-line"
