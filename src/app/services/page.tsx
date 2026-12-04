@@ -583,7 +583,6 @@ export default function ServicesPage() {
 
                   {/* Contact Section & Two Action Buttons */}
                   <div
-                  <div
                     className="mt-1 p-2.5 sm:p-3 bg-emerald-50/50 border border-emerald-100/70 rounded-lg flex flex-col gap-2 sm:gap-2.5"
                     onClick={(e) => e.stopPropagation()}
                   >
