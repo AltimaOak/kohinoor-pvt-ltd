@@ -54,7 +54,7 @@ design system with modern UI/UX principles.
 
 ## Admin Portal Deployment
 
-The admin route is served only when the request uses `admin.kohinoor-pvt-ltd.vercel.app`; requests to `/admin` on other hosts return 404. Attach the admin hostname to the Vercel project so it routes to this deployment, and set `ADMIN_HOST` to that hostname if it differs. Vercel controls DNS for `vercel.app` hostnames; if it will not attach this nested hostname, use a custom subdomain you control and configure its DNS in Vercel.
+The admin route temporarily accepts both `kohinoor-pvt-ltd.vercel.app` and the configured `ADMIN_HOST`. The temporary admin URL is `https://kohinoor-pvt-ltd.vercel.app/admin`. When switching to a custom admin domain, remove the temporary host allowance and set `ADMIN_HOST` to the custom hostname. Vercel controls DNS for `vercel.app` hostnames; use a custom subdomain you control if you need a separate admin hostname.
 
 Configure these production environment variables in Vercel:
 
