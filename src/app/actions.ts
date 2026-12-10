@@ -2,7 +2,7 @@
 
 import fs from "fs/promises";
 import path from "path";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { generateReceiptPdfBuffer } from "./utils/receiptGenerator";
@@ -18,6 +18,7 @@ import {
   readFromFirebaseAdminDb,
   writeToFirebaseAdminDb,
 } from "@/lib/firebase-admin";
+import { isAdminHostname } from "@/lib/admin-host";
 
 const DB_PATH = path.join(process.cwd(), "src", "data", "db.json");
 
@@ -26,10 +27,41 @@ declare global {
   var __kohinoorDbCache: DatabaseSchema | undefined;
 }
 
-// Password hashing is not strictly required for local default, but env password or fallback
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "kohinoor-admin";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+const ADMIN_SESSION_SECRET = process.env.ADMIN_SESSION_SECRET;
 const SESSION_COOKIE_NAME = "admin_session";
-const SESSION_TOKEN = "authenticated-admin-session-token";
+const SESSION_TTL_SECONDS = 60 * 60 * 24;
+
+function createAdminSession(issuedAt: number): string | null {
+  if (!ADMIN_SESSION_SECRET) return null;
+  const payload = String(issuedAt);
+  const signature = createHmac("sha256", ADMIN_SESSION_SECRET)
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${signature}`;
+}
+
+function isValidAdminSession(value: string | undefined): boolean {
+  if (!ADMIN_SESSION_SECRET || !value) return false;
+  const [payload, signature] = value.split(".");
+  const issuedAt = Number(payload);
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    !payload ||
+    !signature ||
+    !Number.isSafeInteger(issuedAt) ||
+    issuedAt > now ||
+    now - issuedAt > SESSION_TTL_SECONDS
+  ) {
+    return false;
+  }
+
+  const expected = createAdminSession(issuedAt)?.split(".")[1];
+  if (!expected) return false;
+  const actualBytes = Buffer.from(signature);
+  const expectedBytes = Buffer.from(expected);
+  return actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes);
+}
 
 // Twilio WhatsApp Integration Helper
 async function sendTwilioWhatsApp(to: string, message: string): Promise<{ success: boolean; sid?: string; error?: string }> {
@@ -736,9 +768,12 @@ export async function getPublicDb(): Promise<PublicDatabaseSchema> {
 
 // Check authentication status
 export async function checkAuth(): Promise<boolean> {
+  const requestHeaders = await headers();
+  if (!isAdminHostname(requestHeaders.get("host"))) return false;
+
   const cookieStore = await cookies();
   const session = cookieStore.get(SESSION_COOKIE_NAME);
-  return session?.value === SESSION_TOKEN;
+  return isValidAdminSession(session?.value);
 }
 
 // Update DB contents (authenticated)
@@ -826,16 +861,34 @@ export async function saveEventAction(event: EventItem): Promise<{
 
 // Admin login action
 export async function loginAction(password: string): Promise<{ success: boolean; error?: string }> {
-  if (password === ADMIN_PASSWORD) {
+  const requestHeaders = await headers();
+  if (!isAdminHostname(requestHeaders.get("host"))) {
+    return { success: false, error: "Admin portal is available only on its dedicated host." };
+  }
+  if (
+    !ADMIN_PASSWORD ||
+    !ADMIN_SESSION_SECRET ||
+    ADMIN_SESSION_SECRET.length < 32
+  ) {
+    return { success: false, error: "Admin credentials are not configured on the server." };
+  }
+
+  const submittedHash = createHash("sha256").update(password).digest();
+  const configuredHash = createHash("sha256").update(ADMIN_PASSWORD).digest();
+  if (timingSafeEqual(submittedHash, configuredHash)) {
+    const sessionToken = createAdminSession(Math.floor(Date.now() / 1000));
+    if (!sessionToken) {
+      return { success: false, error: "Admin session security is not configured." };
+    }
     const cookieStore = await cookies();
     cookieStore.set({
       name: SESSION_COOKIE_NAME,
-      value: SESSION_TOKEN,
+      value: sessionToken,
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "strict",
       path: "/",
-      maxAge: 60 * 60 * 24, // 1 day
+      maxAge: SESSION_TTL_SECONDS,
     });
     return { success: true };
   }

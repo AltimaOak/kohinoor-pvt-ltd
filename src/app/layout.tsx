@@ -5,6 +5,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import BackgroundGlow from "@/components/BackgroundGlow";
 import SmoothScroll from "@/components/SmoothScroll";
+import SitePreloader from "@/components/SitePreloader";
 
 // Load Google Fonts for premium typography
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -110,6 +111,7 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen flex flex-col font-sans bg-slate-50 text-navy-900 selection:bg-sky-500/20 selection:text-sky-900">
+        <SitePreloader />
         <SmoothScroll>
           {/* Ambient scrolling glowing backdrops */}
           <BackgroundGlow />
