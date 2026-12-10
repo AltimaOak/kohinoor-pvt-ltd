@@ -27,22 +27,37 @@ declare global {
   var __kohinoorDbCache: DatabaseSchema | undefined;
 }
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
-const ADMIN_SESSION_SECRET = process.env.ADMIN_SESSION_SECRET;
+const DEFAULT_ADMIN_PASSWORD = "kohinoor-admin";
 const SESSION_COOKIE_NAME = "admin_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24;
 
-function createAdminSession(issuedAt: number): string | null {
-  if (!ADMIN_SESSION_SECRET) return null;
+function getAdminPassword(): string {
+  const configuredPassword = process.env.ADMIN_PASSWORD?.trim();
+  return configuredPassword || DEFAULT_ADMIN_PASSWORD;
+}
+
+function getAdminSessionSecret(): Buffer | string {
+  const configuredSecret = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (configuredSecret && configuredSecret.length >= 32) {
+    return configuredSecret;
+  }
+
+  // Derive a 32-byte signing key from the active admin password when ADMIN_SESSION_SECRET is not set.
+  return createHmac("sha256", getAdminPassword())
+    .update("kohinoor-admin-session-v1")
+    .digest();
+}
+
+function createAdminSession(issuedAt: number): string {
   const payload = String(issuedAt);
-  const signature = createHmac("sha256", ADMIN_SESSION_SECRET)
+  const signature = createHmac("sha256", getAdminSessionSecret())
     .update(payload)
     .digest("base64url");
   return `${payload}.${signature}`;
 }
 
 function isValidAdminSession(value: string | undefined): boolean {
-  if (!ADMIN_SESSION_SECRET || !value) return false;
+  if (!value) return false;
   const [payload, signature] = value.split(".");
   const issuedAt = Number(payload);
   const now = Math.floor(Date.now() / 1000);
@@ -56,7 +71,7 @@ function isValidAdminSession(value: string | undefined): boolean {
     return false;
   }
 
-  const expected = createAdminSession(issuedAt)?.split(".")[1];
+  const expected = createAdminSession(issuedAt).split(".")[1];
   if (!expected) return false;
   const actualBytes = Buffer.from(signature);
   const expectedBytes = Buffer.from(expected);
@@ -865,21 +880,11 @@ export async function loginAction(password: string): Promise<{ success: boolean;
   if (!isAdminHostname(requestHeaders.get("host"))) {
     return { success: false, error: "Admin portal is available only on its dedicated host." };
   }
-  if (
-    !ADMIN_PASSWORD ||
-    !ADMIN_SESSION_SECRET ||
-    ADMIN_SESSION_SECRET.length < 32
-  ) {
-    return { success: false, error: "Admin credentials are not configured on the server." };
-  }
-
+  const adminPassword = getAdminPassword();
   const submittedHash = createHash("sha256").update(password).digest();
-  const configuredHash = createHash("sha256").update(ADMIN_PASSWORD).digest();
+  const configuredHash = createHash("sha256").update(adminPassword).digest();
   if (timingSafeEqual(submittedHash, configuredHash)) {
     const sessionToken = createAdminSession(Math.floor(Date.now() / 1000));
-    if (!sessionToken) {
-      return { success: false, error: "Admin session security is not configured." };
-    }
     const cookieStore = await cookies();
     cookieStore.set({
       name: SESSION_COOKIE_NAME,
