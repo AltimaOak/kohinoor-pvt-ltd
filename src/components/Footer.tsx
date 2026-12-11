@@ -149,8 +149,6 @@ export default function Footer() {
           </span>
           <div className="flex items-center gap-6">
             <Link href="/terms" className="hover:text-sky-400 cursor-pointer transition-colors">Terms &amp; Conditions</Link>
-            <span className="text-slate-700">|</span>
-           
           </div>
         </div>
       </div>
